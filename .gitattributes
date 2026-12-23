@@ -1,0 +1,4 @@
+src/core/** text eol=lf
+core.lock.json text eol=lf
+scripts/core-sync.mjs text eol=lf
+*.sh text eol=lf
