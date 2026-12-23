@@ -1,5 +1,5 @@
 import { defineEntity, type InferEntity } from '@mikro-orm/core';
-import { registerRestEntity } from '../src/index.js';
+import { registerRestEntity } from '@charlietyn/nest-rest-generic-mikroorm';
 import { Category } from './category.entity.js';
 
 export const Product = defineEntity({
@@ -8,7 +8,8 @@ export const Product = defineEntity({
     id: p.integer().primary(),
     name: p.string(),
     price: p.decimal(),
-    category: p.manyToOne(Category),
+    categoryId: p.integer().fieldName('category_id').nullable(),
+    category: p.manyToOne(Category).fieldName('category_id').persist(false).nullable(),
     deletedAt: p.datetime().nullable(),
   }),
 });
@@ -17,9 +18,8 @@ export type Product = InferEntity<typeof Product>;
 
 registerRestEntity<Product>(Product, {
   model: 'Product',
-  primaryKey: 'id',
   relations: ['category'],
-  allowedFields: ['id', 'name', 'price', 'deletedAt'],
+  allowedFields: ['id', 'name', 'price', 'categoryId', 'deletedAt'],
   hiddenFields: [],
   softDeleteField: 'deletedAt',
   defaultPageSize: 20,

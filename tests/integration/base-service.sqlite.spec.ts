@@ -1,21 +1,32 @@
-import 'reflect-metadata';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MikroORM } from '@mikro-orm/sqlite';
-import { defineEntity, type InferEntity } from '@mikro-orm/core';
-import { BaseService } from '../../src/base/base.service.js';
-import { registerRestEntity } from '../../src/types/entity-options.js';
+import { EntitySchema } from '@mikro-orm/core';
+import {
+  BaseService,
+  MikroOrmAdapter,
+  createCoreRuntime,
+  registerRestEntity,
+} from '@charlietyn/nest-rest-generic-mikroorm';
+import type { CoreRuntime } from '@charlietyn/nest-rest-generic-mikroorm';
 
-const Item = defineEntity({
+// The tests of version 1, on the API of version 2: a service takes the runtime instead of an entity manager,
+// `list_all` is `list`, and names are the columns of the database.
+
+interface Item {
+  id: number;
+  name: string;
+  secret?: string | null;
+  deletedAt?: Date | null;
+}
+const Item = new EntitySchema<Item>({
   name: 'Item',
-  properties: (p) => ({
-    id: p.integer().primary(),
-    name: p.string(),
-    secret: p.string().nullable(),
-    deletedAt: p.datetime().nullable(),
-  }),
+  properties: {
+    id: { type: 'integer', primary: true, autoincrement: true },
+    name: { type: 'string' },
+    secret: { type: 'string', nullable: true },
+    deletedAt: { type: 'datetime', nullable: true },
+  },
 });
-type Item = InferEntity<typeof Item>;
-
 registerRestEntity<Item>(Item, {
   model: 'Item',
   primaryKey: 'id',
@@ -24,121 +35,86 @@ registerRestEntity<Item>(Item, {
   softDeleteField: 'deletedAt',
 });
 
-// A self-referencing relation defers the whole property, not just the target:
-// `p.manyToOne(() => Node)` resolves the entity name to '' and discovery fails.
-const Node = defineEntity({
+interface TreeNode {
+  id: number;
+  name: string;
+  parent?: TreeNode | null;
+}
+const Node: EntitySchema<TreeNode> = new EntitySchema<TreeNode>({
   name: 'Node',
-  properties: (p) => ({
-    id: p.integer().primary(),
-    name: p.string(),
-    parent: () => p.manyToOne(Node).nullable(),
-  }),
+  properties: {
+    id: { type: 'integer', primary: true, autoincrement: true },
+    name: { type: 'string' },
+    parent: { kind: 'm:1', entity: () => Node, nullable: true },
+  },
 });
-type Node = InferEntity<typeof Node>;
+registerRestEntity<TreeNode>(Node, { model: 'Node', relations: ['parent'], hierarchyParentField: 'parent' });
 
-registerRestEntity<Node>(Node, {
-  model: 'Node',
-  primaryKey: 'id',
-  relations: ['parent'],
-  hierarchyParentField: 'parent',
-});
+type Page = { data: Record<string, unknown>[]; next_cursor: string | null; per_page: number };
 
-class ItemService extends BaseService<Item> {
-  constructor(orm: MikroORM) { super(orm.em.fork(), Item); }
-}
-class NodeService extends BaseService<Node> {
-  constructor(orm: MikroORM) { super(orm.em.fork(), Node); }
-}
-
-describe('BaseService integration', () => {
+describe('BaseService on SQLite', () => {
   let orm: MikroORM;
-  let service: ItemService;
+  let runtime: CoreRuntime;
+  let service: BaseService;
+  const list = async (params: Parameters<BaseService['list']>[0] = {}, target = service) =>
+    (await target.list(params)) as unknown as Page;
 
   beforeAll(async () => {
-    orm = await MikroORM.init({
-      entities: [Item, Node],
-      dbName: ':memory:',
-      allowGlobalContext: true,
-    });
+    orm = await MikroORM.init({ entities: [Item, Node], dbName: ':memory:', forceUtcTimezone: true });
     await orm.schema.create();
-    service = new ItemService(orm);
+    runtime = createCoreRuntime({ adapter: new MikroOrmAdapter({ default: orm }) });
+    service = new BaseService(runtime, Item);
   });
+  afterAll(() => orm.close(true));
 
-  afterAll(async () => orm.close(true));
-
-  it('creates, lists, updates and deletes', async () => {
-    const created = await service.create({ name: 'A' });
-    expect(created.success).toBe(true);
-
-    const listed = await service.list_all({}) as { data: Record<string, unknown>[] };
-    expect(listed.data).toHaveLength(1);
-
-    const id = listed.data[0]?.id as number;
-    await service.update({ name: 'B' }, id);
-    const shown = await service.show({}, id) as Record<string, unknown>;
-    expect(shown.name).toBe('B');
-
+  it('creates, lists, updates, deletes and restores', async () => {
+    expect(await service.create({ name: 'A' })).toMatchObject({ success: true });
+    const { data } = await list();
+    expect(data).toHaveLength(1);
+    const id = data[0]?.['id'];
+    await service.update(id, { name: 'B' });
+    expect(await service.show(id, {})).toMatchObject({ name: 'B' });
     await service.destroy(id);
-    const visible = await service.list_all({}) as { data: Record<string, unknown>[] };
-    expect(visible.data).toHaveLength(0);
-
+    expect((await list()).data).toHaveLength(0);
     await service.restore(id);
-    const restored = await service.show({}, id) as Record<string, unknown>;
-    expect(restored.name).toBe('B');
+    expect(await service.show(id, {})).toMatchObject({ name: 'B' });
   });
 
-  it('supports normal pagination', async () => {
-    await service.create([{ name: 'B' }, { name: 'C' }]);
-    const result = await service.list_all({ pagination: { page: 1, pageSize: 1 } }) as { per_page: number };
-    expect(result.per_page).toBe(1);
+  it('pages', async () => {
+    await service.create({ name: 'B' });
+    await service.create({ name: 'C' });
+    expect((await list({ pagination: { page: 1, pageSize: 1 } })).per_page).toBe(1);
   });
 
-  it('returns every row exactly once across keyset pages', async () => {
-    const fresh = new ItemService(orm);
-    const seen: number[] = [];
-    let cursor: string | number | null = null;
-    for (let guard = 0; guard < 20; guard++) {
-      const page = await fresh.list_all({
-        pagination: { infinity: true, pageSize: 2, cursor },
-      }) as { data: Record<string, unknown>[]; next_cursor: string | number | null; has_more: boolean };
-      seen.push(...page.data.map((row) => row.id as number));
-      if (!page.has_more) break;
+  it('returns every row exactly once across cursor pages', async () => {
+    const seen: unknown[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: Page = await list({ pagination: { infinity: true, pageSize: 2, cursor } });
+      seen.push(...page.data.map((row) => row['id']));
       cursor = page.next_cursor;
-    }
-    expect(seen).toEqual([...seen].sort((a, b) => a - b));
-    expect(new Set(seen).size).toBe(seen.length);
+    } while (cursor && seen.length < 20);
+    expect(seen).toEqual([1, 2, 3]);
   });
 
-  it('hides hiddenFields from every read path', async () => {
-    const fresh = new ItemService(orm);
-    await fresh.create({ name: 'WithSecret', secret: 'classified' });
-    const listed = await fresh.list_all({}) as { data: Record<string, unknown>[] };
-    expect(listed.data.every((row) => !('secret' in row))).toBe(true);
+  it('writes hidden columns but never returns them nor filters by them', async () => {
+    await service.create({ name: 'WithSecret', secret: 'classified' });
+    expect((await list()).data.every((row) => !('secret' in row))).toBe(true);
+    const [row] = await orm.em.fork().find(Item, { name: 'WithSecret' });
+    expect(row?.secret).toBe('classified');
+    await expect(service.list({ attr: { secret: 'x' } })).rejects.toMatchObject({ status: 400 });
   });
 
-  it('rejects a field that is not whitelisted', async () => {
-    await expect(service.list_all({ attr: { secret: 'x' } })).rejects.toThrow(/not allowed/);
+  it('nests children under their parent', async () => {
+    const nodes = new BaseService(runtime, Node);
+    await nodes.create({ name: 'root' });
+    await nodes.create({ name: 'child', parent_id: 1 });
+    const [root] = (await list({ hierarchy: true }, nodes)).data;
+    expect(root).toMatchObject({ name: 'root', children: [{ name: 'child' }] });
   });
 
-  it('nests children under the right parent through a to-one relation', async () => {
-    const nodes = new NodeService(orm);
-    const em = orm.em.fork();
-    const root = em.create(Node, { name: 'root', parent: null });
-    await em.persist(root).flush();
-    const child = em.create(Node, { name: 'child', parent: root });
-    await em.persist(child).flush();
-
-    const tree = await nodes.listHierarchy({ hierarchy: true }) as { data: Record<string, unknown>[] };
-    const rootRecord = tree.data.find((row) => row.name === 'root');
-    expect(rootRecord).toBeDefined();
-    const children = rootRecord?.children as Record<string, unknown>[];
-    expect(children.map((row) => row.name)).toEqual(['child']);
-  });
-
-  it('counts flat attr criteria against maxConditions', async () => {
-    const attr = Object.fromEntries(
-      Array.from({ length: 200 }, (_, i) => [`name`, `v${i}`]).map(([, v], i) => [`f${i}`, v]),
-    );
-    await expect(service.list_all({ attr })).rejects.toThrow();
+  it('limits the number of conditions', async () => {
+    const and = Array.from({ length: 200 }, (_, index) => `name|=|v${index}`);
+    await expect(service.list({ oper: { and } })).rejects.toMatchObject({ status: 400 });
   });
 });

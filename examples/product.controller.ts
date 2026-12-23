@@ -1,11 +1,10 @@
 import { Controller } from '@nestjs/common';
-import { RestController } from '../src/index.js';
-import { Product } from './product.entity.js';
+import { RestController } from '@charlietyn/nest-rest-generic-mikroorm';
 import { ProductService } from './product.service.js';
 
 @Controller('products')
-export class ProductController extends RestController<Product> {
+export class ProductController extends RestController {
   constructor(service: ProductService) {
-    super(service);
+    super(service, { relations: { category: {} } });
   }
 }

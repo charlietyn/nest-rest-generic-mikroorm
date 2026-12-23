@@ -1,16 +1,14 @@
+export * from './core/index.js';
+export * from './adapter/mikro-orm.adapter.js';
+export type { OrmInstance } from './adapter/contexts.js';
+export { RestPivot, registerPivotOptions } from './adapter/pivot-options.js';
+export type { PivotOptions } from './adapter/pivot-options.js';
 export * from './base/base.service.js';
-export * from './base/rest.controller.js';
-export * from './cache/cache.service.js';
-export * from './config/rest-generic.config.js';
-export * from './errors/database-error-parser.js';
-export * from './export/export.service.js';
-export * from './hierarchy/hierarchy.engine.js';
-export * from './interfaces/filter-params.interface.js';
-export * from './interfaces/service-result.interface.js';
+export { registerRestEntity, RestGenericEntity } from './model/rest-entity.js';
+export type { RestEntityOptions } from './model/rest-entity.js';
 export * from './module/generic-rest.module.js';
-export * from './query/condition.parser.js';
-export * from './query/mikroorm.translator.js';
-export * from './query/relations.parser.js';
-export * from './security/field-access.js';
-export * from './serialization/entity.serializer.js';
-export * from './types/entity-options.js';
+
+// Names of version 1.
+export { ReadCache as RgcCacheService } from './core/cache.js';
+export { DEFAULT_CORE_CONFIG as DEFAULT_CONFIG, resolveCoreConfig as mergeConfig } from './core/config.js';
+export type { CoreConfig as RestGenericConfig } from './core/config.js';
