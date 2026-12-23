@@ -137,7 +137,6 @@ function resetStatements(database: Database, connection: Connection): string[] {
     out.push('SET FOREIGN_KEY_CHECKS = 0', ...tables.map(({ table }) => `TRUNCATE TABLE ${table}`), 'SET FOREIGN_KEY_CHECKS = 1');
   }
   if (database === 'mssql') {
-    out.push('UPDATE categories SET parent_id = NULL'.repeat(connection === 'main' ? 1 : 0));
     out.push(...[...tables].reverse().map(({ table }) => `DELETE FROM ${table}`));
   }
   for (const { table, identity, rows } of tables) {
@@ -145,13 +144,14 @@ function resetStatements(database: Database, connection: Connection): string[] {
     const values = rows.map((row) => `(${columns.map((column) => literal(database, row[column])).join(', ')})`);
     const insert = `INSERT INTO ${table} (${columns.join(', ')}) VALUES ${values.join(', ')}`;
     if (database === 'mssql' && identity) {
-      out.push(`SET IDENTITY_INSERT ${table} ON; ${insert}; SET IDENTITY_INSERT ${table} OFF; DBCC CHECKIDENT ('${table}', RESEED)`);
+      const last = Math.max(...rows.map((row) => Number(row[identity])));
+      out.push(`SET IDENTITY_INSERT ${table} ON; ${insert}; SET IDENTITY_INSERT ${table} OFF; DBCC CHECKIDENT ('${table}', RESEED, ${last})`);
     } else out.push(insert);
     if (database === 'postgres' && identity) {
       out.push(`SELECT setval(pg_get_serial_sequence('${table}', '${identity}'), (SELECT max(${identity}) FROM ${table}))`);
     }
   }
-  return out.filter(Boolean);
+  return out;
 }
 
 /** Creates both databases from nothing: the containers keep them in memory. */

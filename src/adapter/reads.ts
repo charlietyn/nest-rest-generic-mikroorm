@@ -5,7 +5,7 @@ import { keysIn } from '../core/ast.js';
 import type { ModelDefinition, RelationDefinition } from '../core/metadata.js';
 import type { GlobalMetric, PivotLink, ReadPlan, ReadPort, TransactionHandle } from '../core/ports.js';
 import type { Row } from '../core/values.js';
-import { readerOf } from './columns.js';
+import { metricReaderOf, readAsText, readerOf } from './columns.js';
 import { readingManager, selectFrom } from './contexts.js';
 import type { SelectBuilder } from './contexts.js';
 import type { EntityCatalog, MappedEntity } from './metadata.js';
@@ -38,9 +38,15 @@ export class MikroOrmReads implements ReadPort {
         const value = sql.operand(MAIN, column, path);
         const convert = mapped.property.customType?.convertToJSValueSQL?.(value.sql, entity.context.platform as never);
         if (path) return { as, value };
-        return { as, value: convert ? { ...value, sql: convert } : value, read: readerOf(mapped, entity.context) };
+        // A distinct query may only be sorted by what it selects, as it is selected.
+        const selected = convert ?? (plan.distinct ? value.sql : readAsText(value.sql, mapped, entity.context));
+        return { as, value: { ...value, sql: selected }, read: readerOf(mapped, entity.context) };
       }),
-      ...metrics.map((metric): Output => ({ as: metric.alias, value: sql.metric(MAIN, metric) })),
+      ...metrics.map((metric): Output => {
+        const target = this.catalog.entityOf(metric.relation.target());
+        const read = metricReaderOf(target.columns.get(metric.column), metric.function, target.context);
+        return { as: metric.alias, value: sql.metric(MAIN, metric), read };
+      }),
     ];
     // Metrics are ordered by their place in the output, not computed twice.
     const ordered = new Map(
@@ -74,11 +80,12 @@ export class MikroOrmReads implements ReadPort {
     const sql = new SqlCompiler(this.catalog, entity.context);
     const outputs = metrics.map((metric): Output => {
       const mapped = entity.columns.get(metric.column);
-      const bound = metric.function === 'min' || metric.function === 'max';
+      const value = sql.aggregate(MAIN, metric.function, metric.column);
+      const exact = mapped && metric.function !== 'count' ? readAsText(value.sql, mapped, entity.context) : value.sql;
       return {
         as: metric.alias,
-        value: sql.aggregate(MAIN, metric.function, metric.column),
-        read: bound && mapped ? readerOf(mapped, entity.context) : undefined,
+        value: { ...value, sql: exact },
+        read: metricReaderOf(mapped, metric.function, entity.context),
       };
     });
     const [row] = await rowsOf(this.query(entity, outputs, sql.where(model, MAIN, where), tx), outputs);

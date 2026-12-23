@@ -93,8 +93,13 @@ describe('queries sent to the driver', () => {
 
   /** `size` products, each with its own category, two reviews by users, two tags and a note on the other database. */
   async function grow(size: number): Promise<void> {
-    const em = main.em.fork();
     const ids = Array.from({ length: size }, (_, index) => index + 1000);
+    // SQL Server takes at most 1000 rows in one insert.
+    for (let from = 0; from < size; from += 500) await growBy(ids.slice(from, from + 500));
+  }
+
+  async function growBy(ids: readonly number[]): Promise<void> {
+    const em = main.em.fork();
     await em.insertMany(Categories, ids.map((id) => ({ id, name: `c${id}`, slug: `c${id}`, position: 0 })));
     await em.insertMany(Users, ids.map((id) => ({ id, name: `u${id}`, email: `u${id}@example.test`, password: 'x', is_active: true })));
     await em.insertMany(Tags, ids.map((id) => ({ id, name: `t${id}` })));
@@ -110,7 +115,7 @@ describe('queries sent to the driver', () => {
     await aux.em.fork().insertMany(AuditNotes, ids.map((id) => ({ id, product_id: id, code: `n${id}`, message: 'm', severity: 1 })));
   }
 
-  it.skipIf(DATABASE === 'mssql').each([1, 10, 100, 1000])('does not send more for %i rows', async (size) => {
+  it.each([1, 10, 100, 1000])('does not send more for %i rows', async (size) => {
     await grow(size);
     const read = (service: BaseService) =>
       counter.during(() => service.list({ relations: RELATIONS, oper: ['id|>=|1000'], orderby: [{ id: 'asc' }] }));

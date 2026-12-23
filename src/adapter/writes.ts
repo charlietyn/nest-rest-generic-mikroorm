@@ -35,9 +35,10 @@ export class MikroOrmWrites implements WritePort {
   ) {}
 
   async insert(model: ModelDefinition, values: Row, tx: TransactionHandle): Promise<Row> {
-    const { meta, columns, context } = this.catalog.entityOf(model);
+    const mapped = this.catalog.entityOf(model);
+    const { meta, columns, context } = mapped;
     const em = unitOf(tx, model.connection);
-    const entity = em.create(entityRef(meta), toEntityData(columns, values, meta) as never, { partial: true });
+    const entity = em.create(entityRef(meta), toEntityData(mapped, values) as never, { partial: true });
     await em
       .persist(entity)
       .flush()
@@ -54,15 +55,15 @@ export class MikroOrmWrites implements WritePort {
   }
 
   async update(model: ModelDefinition, key: Row, values: Row, tx: TransactionHandle): Promise<Row> {
-    const { meta, columns, context } = this.catalog.entityOf(model);
+    const mapped = this.catalog.entityOf(model);
     const em = unitOf(tx, model.connection);
     const entities = await this.load(em, model, [key]);
-    const data = toEntityData(columns, values, meta);
+    const data = toEntityData(mapped, values);
     try {
       for (const entity of entities) em.assign(entity, data as never, { mergeObjectProperties: false });
       await em.flush();
     } catch (error) {
-      throw asDriverFailure(error, meta, context.dialect);
+      throw asDriverFailure(error, mapped.meta, mapped.context.dialect);
     }
     const moved = Object.fromEntries(model.keyColumns.map((name) => [name, values[name] ?? key[name]] as const));
     return this.stored(model, moved, tx);
@@ -91,23 +92,23 @@ export class MikroOrmWrites implements WritePort {
     value: Date | null,
     tx: TransactionHandle,
   ): Promise<number> {
-    const { meta, columns } = this.catalog.entityOf(model);
+    const mapped = this.catalog.entityOf(model);
     if (model.softDeleteColumn === undefined) throw new Error(`${model.name} is not soft-deletable.`);
     const em = unitOf(tx, model.connection);
     const entities = await this.load(em, model, keys);
     for (const entity of entities) {
-      em.assign(entity, toEntityData(columns, { [model.softDeleteColumn]: value }, meta) as never);
+      em.assign(entity, toEntityData(mapped, { [model.softDeleteColumn]: value }) as never);
     }
     await em.flush();
     return entities.length;
   }
 
   private async load(em: EntityManager, model: ModelDefinition, keys: readonly Row[]): Promise<object[]> {
-    const { meta, columns } = this.catalog.entityOf(model);
+    const mapped = this.catalog.entityOf(model);
     const found: object[] = [];
     for (const batch of chunk(keys, BATCH)) {
-      const where = { $or: batch.map((key) => toEntityData(columns, key, meta)) } as FilterQuery<object>;
-      found.push(...(await em.find(entityRef(meta), where, { filters: false })));
+      const where = { $or: batch.map((key) => toEntityData(mapped, key)) } as FilterQuery<object>;
+      found.push(...(await em.find(entityRef(mapped.meta), where, { filters: false })));
     }
     return found;
   }
@@ -147,11 +148,12 @@ export class MikroOrmPivots implements PivotPort {
     const em = managerOf(tx, pivot.connection);
     const rows = entries.map(({ id, values }) => ({
       ...filled(entity, 'onCreate', em),
-      ...toEntityData(
-        entity.columns,
-        { ...values, ...pivot.constraints, [pivot.parentKey]: parentKey, [pivot.relatedKey]: id },
-        entity.meta,
-      ),
+      ...toEntityData(entity, {
+        ...values,
+        ...pivot.constraints,
+        [pivot.parentKey]: parentKey,
+        [pivot.relatedKey]: id,
+      }),
     }));
     for (const batch of chunk(rows, BATCH)) await em.insertMany(entityRef(entity.meta), batch);
   }
@@ -185,7 +187,7 @@ export class MikroOrmPivots implements PivotPort {
     if (Object.keys(values).length === 0) {
       return (await this.reads.links(relation, { parentKeys: [parentKey], relatedKeys: [relatedKey] }, tx)).length;
     }
-    const data = { ...filled(entity, 'onUpdate', em), ...toEntityData(entity.columns, values, entity.meta) };
+    const data = { ...filled(entity, 'onUpdate', em), ...toEntityData(entity, values) };
     return em.nativeUpdate(entityRef(entity.meta), linkWhere(entity, pivot, parentKey, [relatedKey]), data, {
       filters: false,
     });
@@ -198,13 +200,13 @@ function pivotOf(relation: RelationDefinition): PivotDefinition {
 }
 
 function linkWhere(
-  { columns, meta }: MappedEntity,
+  entity: MappedEntity,
   pivot: PivotDefinition,
   parentKey: unknown,
   relatedKeys: readonly unknown[],
 ): FilterQuery<object> {
-  const fixed = toEntityData(columns, { ...pivot.constraints, [pivot.parentKey]: parentKey }, meta);
-  const related = columns.get(pivot.relatedKey)?.property.name as string;
+  const fixed = toEntityData(entity, { ...pivot.constraints, [pivot.parentKey]: parentKey });
+  const related = entity.columns.get(pivot.relatedKey)?.property.name as string;
   return { ...fixed, [related]: { $in: relatedKeys } };
 }
 

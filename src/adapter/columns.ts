@@ -1,10 +1,12 @@
-import { ReferenceKind, Type, types } from '@mikro-orm/core';
+import { ArrayType, JsonType, ReferenceKind, Type, types } from '@mikro-orm/core';
 import type { Dictionary, EntityMetadata, EntityProperty } from '@mikro-orm/core';
-import { badRequest } from '../core/errors.js';
-import type { ColumnDefinition, ColumnType } from '../core/metadata.js';
+import { InvalidColumnValueError, columnValue } from '../core/column-values.js';
+import type { AggregateFunction, ColumnDefinition, ColumnType } from '../core/metadata.js';
+import type { Dialect } from '../core/ports.js';
 import type { Row } from '../core/values.js';
 import { isRecord, text } from '../core/values.js';
 import type { OrmContext } from './contexts.js';
+import type { MappedEntity } from './metadata.js';
 
 /** A database column and the property that holds it. */
 export interface MappedColumn {
@@ -34,11 +36,16 @@ export function mapColumns(meta: EntityMetadata): ReadonlyMap<string, MappedColu
   return columns;
 }
 
+/** A list kept in one column: an array of PostgreSQL, or text elsewhere. */
+const isArray = ({ customType }: EntityProperty): boolean => customType instanceof ArrayType;
+
 function columnType(property: EntityProperty, index: number): ColumnType {
   const declared = (property.columnTypes?.[index] ?? property.type ?? '').toLowerCase();
   if (property.runtimeType === 'boolean') return 'boolean';
   if (property.runtimeType === 'Buffer') return 'binary';
-  if (property.kind === ReferenceKind.EMBEDDED || /^jsonb?\b/.test(declared) || property.type === 'json') return 'json';
+  // The core sends lists only to columns that take them.
+  if (isArray(property)) return 'json';
+  if (property.kind === ReferenceKind.EMBEDDED || /^jsonb?\b/.test(declared) || property.customType instanceof JsonType) return 'json';
   if (/^date$/.test(declared)) return 'date';
   if (property.runtimeType === 'Date' || /^(timestamp|datetime|smalldatetime)/.test(declared)) return 'datetime';
   if (/^(uuid|uniqueidentifier)/.test(declared) || property.type === 'uuid') return 'uuid';
@@ -71,13 +78,13 @@ export function timestampsOf(columns: ReadonlyMap<string, MappedColumn>): string
 }
 
 /** Values by column, as entity data. */
-export function toEntityData(columns: ReadonlyMap<string, MappedColumn>, values: Row, meta: EntityMetadata): Dictionary {
+export function toEntityData({ columns, meta, context: { dialect } }: MappedEntity, values: Row): Dictionary {
   const data: Dictionary = {};
   for (const [name, value] of Object.entries(values)) {
     const column = columns.get(name);
     if (!column) throw new Error(`${meta.className} has no column '${name}'.`);
     const { property, index } = column;
-    const converted = toProperty(column, value);
+    const converted = toProperty(column, value, dialect);
     if (property.embedded) assignEmbedded(data, property, converted, meta);
     else if (property.fieldNames.length === 1) data[property.name] = converted;
     else {
@@ -99,7 +106,8 @@ function assignEmbedded(data: Dictionary, property: EntityProperty, value: unkno
 const DATE_TIME = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?))?\s*(?:Z|[+-]\d{2}:?\d{2})?$/i;
 
 /** A request value as the property expects it. What cannot be converted is left for the database to refuse. */
-function toProperty({ type, property }: MappedColumn, value: unknown): unknown {
+function toProperty(column: MappedColumn, value: unknown, dialect: Dialect): unknown {
+  const { type, property } = column;
   if (value === null || value === undefined) return value;
   switch (type) {
     case 'boolean':
@@ -108,26 +116,29 @@ function toProperty({ type, property }: MappedColumn, value: unknown): unknown {
     case 'date':
       return value instanceof Date ? value.toISOString().slice(0, 10) : text(value).slice(0, 10);
     case 'datetime':
-      return property.runtimeType === 'Date' ? toDate(value) : value;
+      return property.runtimeType === 'Date' ? toDate(value, column, dialect) : value;
     case 'integer':
+    case 'decimal':
+      if (dialect !== 'postgres') return columnValue(value, column, dialect);
       // As text, the server refuses a fraction; as a number, it would round it silently.
-      return typeof value === 'number' && !Number.isInteger(value) ? String(value) : value;
+      return type === 'integer' && typeof value === 'number' && !Number.isInteger(value) ? String(value) : value;
     case 'string':
     case 'uuid':
-      return isRecord(value) || Array.isArray(value) || property.customType?.constructor.name === 'ArrayType'
-        ? value
-        : text(value);
+      // Types of the application may take anything; a plain text cannot hold a list or an object.
+      if (property.runtimeType !== 'string') return value;
+      if (isRecord(value) || Array.isArray(value)) throw new InvalidColumnValueError(column, dialect);
+      return text(value);
     default:
       return value;
   }
 }
 
 /** Never the time zone of the server. An offset is ignored: Laravel stores the time as it was written. */
-function toDate(value: unknown): Date {
+function toDate(value: unknown, column: MappedColumn, dialect: Dialect): Date {
   if (value instanceof Date) return value;
   const match = DATE_TIME.exec(text(value).trim());
   const date = match ? new Date(`${match[1]}T${match[2] ?? '00:00'}Z`) : new Date(NaN);
-  if (Number.isNaN(date.getTime())) throw badRequest('Invalid date.');
+  if (Number.isNaN(date.getTime())) throw new InvalidColumnValueError(column, dialect);
   return date;
 }
 
@@ -142,7 +153,7 @@ const PLAIN = new Set<ColumnType>(['string', 'integer', 'decimal', 'boolean', 'd
  */
 export function readerOf({ type, property, index }: MappedColumn, { platform }: OrmContext): Reader | undefined {
   const custom = customTypeOf(property, index);
-  if (type === 'json') {
+  if (type === 'json' && !isArray(property)) {
     return platform.convertsJsonAutomatically()
       ? undefined
       : (value) => (typeof value === 'string' ? (JSON.parse(value) as unknown) : value);
@@ -179,6 +190,22 @@ const NATIVE_WRITES = new Set(NATIVE.map((type) => methodOf(type, 'convertToData
 /** Only to compare which implementation a type has. */
 function methodOf(type: Type<unknown>, name: 'convertToJSValue' | 'convertToDatabaseValue'): unknown {
   return (type as unknown as Record<string, unknown>)[name];
+}
+
+/** SQL Server's driver reads decimals as floating point numbers: exact digits need them as text. */
+export function readAsText(sql: string, { type, property }: MappedColumn, { dialect }: OrmContext): string {
+  const exact = type === 'decimal' && /^(numeric|decimal)/i.test(property.columnTypes?.[0] ?? '');
+  return dialect === 'mssql' && exact ? `cast(${sql} as varchar(50))` : sql;
+}
+
+/** How a metric over a column is read: bounds and sums are values of the column, averages are not. */
+export function metricReaderOf(
+  column: MappedColumn | undefined,
+  name: AggregateFunction,
+  context: OrmContext,
+): Reader | undefined {
+  if (!column || name === 'count' || name === 'avg') return undefined;
+  return name === 'sum' && column.type !== 'decimal' ? undefined : readerOf(column, context);
 }
 
 /** Whether a filter value must go through the application's own type first. */

@@ -1,5 +1,6 @@
 import type { FilterNode, OrderHop, OrderTerm, RelationNode } from '../core/ast.js';
 import type { AggregateFunction, ColumnType, ModelDefinition, RelationDefinition } from '../core/metadata.js';
+import { columnValue } from '../core/column-values.js';
 import { badRequest } from '../core/errors.js';
 import type { Dialect, RelationMetric } from '../core/ports.js';
 import { writerOf } from './columns.js';
@@ -18,6 +19,12 @@ const fragment = (sql: string, ...params: unknown[]): Fragment => ({ sql, params
 /** Joins pieces; the template receives their SQL. */
 function combine(parts: readonly Fragment[], template: (...sql: string[]) => string): Fragment {
   return { sql: template(...parts.map(({ sql }) => sql)), params: parts.flatMap(({ params }) => params) };
+}
+
+/** What an operator compares with: a day, a pattern (`null`), or a value of the column (`unknown`). */
+function operandType(operator: string): ColumnType | null {
+  if (/date$/i.test(operator)) return 'date';
+  return /like|regexp/i.test(operator) ? null : 'unknown';
 }
 
 const COMPARISONS = { eq: '=', ne: '<>', lt: '<', lte: '<=', gt: '>', gte: '>=' } as const;
@@ -177,8 +184,9 @@ export class SqlCompiler {
   private condition(model: ModelDefinition, alias: string, node: Extract<FilterNode, { kind: 'condition' }>): Fragment {
     const { operator, path } = node;
     const column = this.operand(alias, node.column, path);
-    const bind = this.binder(this.catalog.entityOf(model), node.column, path !== undefined);
-    const values = (Array.isArray(node.value) ? (node.value as readonly unknown[]) : [node.value]).map(bind);
+    const bind = this.binder(this.catalog.entityOf(model), node.column, path !== undefined, operandType(operator));
+    const given = Array.isArray(node.value) ? (node.value as readonly unknown[]) : [node.value];
+    const values = (/like/i.test(operator) ? given.map((value) => this.pattern(value)) : given).map(bind);
     const build = (template: (sql: string) => string, ...params: unknown[]): Fragment =>
       combine([column, fragment('', ...params)], template);
     switch (operator) {
@@ -199,13 +207,13 @@ export class SqlCompiler {
         return build((sql) => `${this.datePart(sql)} ${operator === 'date' ? '=' : '<>'} ?`, ...values);
       case 'like':
       case 'notLike':
-        return build((sql) => `${this.textual(sql)} ${operator === 'like' ? 'like' : 'not like'} ?`, ...values);
+        return build((sql) => `${this.textual(sql)} ${operator === 'like' ? 'like' : 'not like'} ?${this.escape}`, ...values);
       case 'ilike':
       case 'notIlike': {
         const negation = operator === 'ilike' ? '' : 'not ';
         return this.dialect === 'postgres'
           ? build((sql) => `${this.textual(sql)} ${negation}ilike ?`, ...values)
-          : build((sql) => `lower(${sql}) ${negation}like lower(?)`, ...values);
+          : build((sql) => `lower(${sql}) ${negation}like lower(?)${this.escape}`, ...values);
       }
       case 'ilikeUnaccent':
         return build((sql) => this.unaccented(sql), ...values);
@@ -218,6 +226,16 @@ export class SqlCompiler {
       default:
         return build((sql) => `${sql} ${COMPARISONS[operator]} ?`, ...values);
     }
+  }
+
+  /** `\` escapes in a pattern, as it already does in PostgreSQL and MySQL. */
+  private get escape(): string {
+    return this.dialect === 'mssql' || this.dialect === 'sqlite' ? " escape '\\'" : '';
+  }
+
+  /** `[` is one more wildcard for SQL Server only. */
+  private pattern(value: unknown): unknown {
+    return this.dialect === 'mssql' && typeof value === 'string' ? value.replaceAll('[', '\\[') : value;
   }
 
   private textual(sql: string): string {
@@ -238,19 +256,30 @@ export class SqlCompiler {
       case 'mariadb':
         return `convert(${sql} using utf8mb4) collate utf8mb4_unicode_ci like ?`;
       case 'mssql':
-        return `${sql} collate Latin1_General_100_CI_AI like ?`;
+        return `${sql} collate Latin1_General_100_CI_AI like ?${this.escape}`;
       default:
         throw badRequest(`The ilikeu operator is not supported on the ${this.dialect} driver.`);
     }
   }
 
   /** The value as the column compares it. */
-  private binder(entity: MappedEntity, column: string, insideJson: boolean): (value: unknown) => unknown {
+  private binder(
+    entity: MappedEntity,
+    column: string,
+    insideJson: boolean,
+    operand: ColumnType | null = 'unknown',
+  ): (value: unknown) => unknown {
     const mapped = entity.columns.get(column);
     if (!mapped) throw new Error(`${entity.meta.className} has no column '${column}'.`);
     const write = insideJson ? undefined : writerOf(mapped, this.context);
     const type: ColumnType = insideJson ? 'unknown' : mapped.type;
-    return (value) => this.bound(write ? write(value) : value, type, insideJson);
+    // PostgreSQL refuses a value of another type; the rest would read '1abc' as 1.
+    const checked = this.dialect !== 'postgres' && !write && !insideJson && operand !== null;
+    const checkedAs = { name: column, type: operand === 'date' ? operand : mapped.type };
+    return (value) => {
+      const valid = checked ? columnValue(value, checkedAs, this.dialect) : value;
+      return this.bound(write ? write(valid) : valid, type, insideJson);
+    };
   }
 
   private bound(value: unknown, type: ColumnType, insideJson: boolean): unknown {

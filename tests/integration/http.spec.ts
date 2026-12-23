@@ -120,6 +120,16 @@ describe('writes', () => {
   });
 });
 
+describe('a value of another type', () => {
+  it('never reaches a record by its first digits', async () => {
+    expect((await get('catalog/tags/1abc')).status).toBe(422);
+    expect((await client.send('DELETE', 'catalog/tags/5abc')).status).toBe(422);
+    expect((await get('catalog/tags', { attr: { id: '1abc' } })).status).toBe(422);
+    expect((await get('catalog/products/1abc/reviews')).status).toBe(422);
+    expect(await list('catalog/tags')).toHaveLength(5);
+  });
+});
+
 describe('limits', () => {
   it('bound conditions, depth and metrics', async () => {
     const and = Array.from({ length: 101 }, () => 'id|=|1');

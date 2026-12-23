@@ -23,7 +23,10 @@ const control = createServer((request, response) => {
   if (request.url === '/logs') return void response.end(logs.splice(0).join('\n'));
   reset().then(
     () => response.end('ok'),
-    (error: unknown) => response.writeHead(500).end(String(error)),
+    (error: unknown) => {
+      console.error(error);
+      response.writeHead(500).end();
+    },
   );
 }).listen(port + 1, '127.0.0.1');
 process.on('SIGTERM', () => {

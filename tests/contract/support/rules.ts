@@ -1,6 +1,6 @@
 import type { ModelRef } from '@charlietyn/nest-rest-generic-mikroorm';
 import type { ModelRules } from './laravel-rules.js';
-import { AuditNotes, Categories, Products, Reviews, Skills, Tags, Users } from './entities.js';
+import { AuditNotes, Categories, ProductPrices, Products, Reviews, Skills, Tags, Users } from './entities.js';
 
 // ── Rules, as the generated Laravel application declares them ─────────────────
 
@@ -148,6 +148,16 @@ export const catalogRules = new Map<ModelRef, ModelRules>([
         id: [laravel.required],
         parent_id: [laravel.exists(Categories)],
         slug: [laravel.max(60), laravel.unique(Categories, 'slug', { ignore: id, where: { parent_id: data['parent_id'] } })],
+      }),
+    },
+  ],
+  [
+    ProductPrices,
+    {
+      create: ({ laravel }) => ({
+        product_id: [laravel.required, laravel.exists(Products)],
+        currency: [laravel.required, laravel.max(3)],
+        amount: [laravel.required],
       }),
     },
   ],
