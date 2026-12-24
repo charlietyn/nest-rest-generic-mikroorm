@@ -1,66 +1,134 @@
-# Laravel → NestJS/MikroORM Parity Matrix
+# Parity with `rest-generic-class`
 
-Status vocabulary: `ANALYZED`, `DESIGNED`, `IMPLEMENTED`, `TESTED`, `VERIFIED`, `INTENTIONAL_DIFFERENCE`.
+Written by `node tests/contract/parity.mjs` from executed runs of the shared contract: requests recorded on the
+Laravel application and repeated here against real databases. Do not edit it by hand.
 
-> The statuses below describe design intent. For what has actually been
-> executed - install, lint, typecheck, build and the 26-test suite - see
-> [VERIFICATION.md](VERIFICATION.md). Rows covered by executable tests today:
-> RGC-001..013 (CRUD/bulk), RGC-014..023 (filters), RGC-026/027 (pagination),
-> RGC-028 (hierarchy), RGC-035 (field policy), RGC-040 (serialization).
+- **equal**: the answer is the recorded one.
+- **decided**: it differs as a numbered decision says; the case holds the answer expected instead.
+- **differ**: neither. Every one is listed below the table.
 
-| ID | Laravel capability | Evidence / source area | NestJS + MikroORM design | Status |
-|---|---|---|---|---|
-| RGC-001 | Generic list_all | BaseService / sibling BaseService | `BaseService.list_all()` + MikroORM `find()` | IMPLEMENTED |
-| RGC-002 | Generic get_one | BaseService | `get_one()` + `findOne()` | IMPLEMENTED |
-| RGC-003 | show(id) | RestController/BaseService | `show()` with PK criteria | IMPLEMENTED |
-| RGC-004 | create single | BaseService | Unit-of-Work `persist().flush()` inside `transactional()` | IMPLEMENTED |
-| RGC-005 | create bulk | BaseService | batched entities, one transaction / one flush stream | IMPLEMENTED |
-| RGC-006 | update | BaseService | managed entity + `assign()` + flush | IMPLEMENTED |
-| RGC-007 | update_multiple | BaseService | managed entities in one transaction | IMPLEMENTED |
-| RGC-008 | destroy | RestController/BaseService | configurable soft-delete field or physical remove | IMPLEMENTED |
-| RGC-009 | bulk delete | RestController/BaseService | batch criteria, no per-row query for hard delete | IMPLEMENTED |
-| RGC-010 | restore | Laravel soft-delete additions | clear configured soft-delete field | IMPLEMENTED |
-| RGC-011 | restore multiple | Laravel controller | batch fetch + one flush | IMPLEMENTED |
-| RGC-012 | force delete | Laravel controller | physical remove | IMPLEMENTED |
-| RGC-013 | force delete multiple | Laravel controller | `nativeDelete` batch | IMPLEMENTED |
-| RGC-014 | attr / eq equality filters | process_request / BaseService | validated FilterQuery criteria | IMPLEMENTED |
-| RGC-015 | oper dynamic filters | HasDynamicFilter / QueryBuilderPipeline | parsed AST → MikroORM criteria | IMPLEMENTED |
-| RGC-016 | AND / OR groups | HasDynamicFilter | `$and` / `$or` criteria | IMPLEMENTED |
-| RGC-017 | relation filters | relation-aware oper tree | nested criteria | IMPLEMENTED |
-| RGC-018 | max filter depth | config filtering.max_depth | enforced in translator | IMPLEMENTED |
-| RGC-019 | max condition count | config filtering.max_conditions | enforced in translator | IMPLEMENTED |
-| RGC-020 | operator whitelist | config allowed_operators | typed/config whitelist | IMPLEMENTED |
-| RGC-021 | relation whitelist | RELATIONS contract | `@RestGenericEntity({ relations })` | IMPLEMENTED |
-| RGC-022 | relation field selection | `relation:id,name` | dotted MikroORM `fields` paths | IMPLEMENTED |
-| RGC-023 | root select | `select` | MikroORM `fields` | IMPLEMENTED |
-| RGC-024 | ordering | HasDynamicOrderBy | MikroORM `orderBy` | IMPLEMENTED |
-| RGC-025 | nested ordering | dot notation | validated nested `orderBy` | IMPLEMENTED |
-| RGC-026 | length-aware pagination | PaginationCoordinator | `findAndCount` | IMPLEMENTED |
-| RGC-027 | cursor/infinity pagination | CursorPaginator | keyset on primary key | IMPLEMENTED |
-| RGC-028 | hierarchy | HierarchyCoordinator | breadth-first batched hierarchy engine | IMPLEMENTED |
-| RGC-029 | query cache | CacheCoordinator | cache store abstraction + model version invalidation | IMPLEMENTED |
-| RGC-030 | per-method cache TTL | Laravel config | config + request/service override | IMPLEMENTED |
-| RGC-031 | cache vary headers | Laravel config | CacheContext vary header hash | IMPLEMENTED |
-| RGC-032 | cache invalidation after writes | CacheCoordinator | model version bump | IMPLEMENTED |
-| RGC-033 | Excel export | ModelExport / ExportCoordinator | optional `exceljs` adapter | IMPLEMENTED |
-| RGC-034 | PDF export | ExportCoordinator | optional `pdfkit` adapter | IMPLEMENTED |
-| RGC-035 | field restrictions by role | permission support | metadata + strip helper | IMPLEMENTED |
-| RGC-036 | DB error parsing | DatabaseErrorParser | driver-message classification → Nest exceptions | IMPLEMENTED |
-| RGC-037 | inherited generic controller actions | RestController | abstract decorated base controller inherited by concrete controllers | IMPLEMENTED |
-| RGC-038 | query/body request normalization | RestController::process_request | `processRequest()` | IMPLEMENTED |
-| RGC-039 | bulk-id request shapes | resolveBulkIds | raw array / `{ids}` / entity keyed | IMPLEMENTED |
-| RGC-040 | serializer without lazy SQL | Eloquent json serialization semantics | `wrap(entity).toObject()` only; no population from serializer | IMPLEMENTED |
-| RGC-041 | hidden fields | model/resource behavior | entity metadata whitelist/hidden fields | IMPLEMENTED |
-| RGC-042 | request-scoped EntityManager | MikroORM requirement | caller-provided/request-context EM; no global mutable EM | DESIGNED |
-| RGC-043 | Unit of Work / Identity Map | MikroORM native model | managed entities and `flush()` | IMPLEMENTED |
-| RGC-044 | Laravel model scenarios/self_validate | BaseModel/BaseFormRequest | Nest DTO/Pipe remains application-level; service hooks `beforeCreate/beforeUpdate` | INTENTIONAL_DIFFERENCE |
-| RGC-045 | Laravel PARENT inheritance persistence | BaseService parent save helpers | not emulated; entity relations/composition should model inheritance explicitly | INTENTIONAL_DIFFERENCE |
-| RGC-046 | Spatie-specific permission model/controllers | permission subsystem | generic role-field API only; framework-specific Spatie semantics not copied | INTENTIONAL_DIFFERENCE |
-| RGC-047 | Mongo-specific Eloquent relation extensions | BaseModelMongo / MongoHasMany | out of SQL MikroORM core package scope; MikroORM Mongo can be separate adapter | INTENTIONAL_DIFFERENCE |
-| RGC-048 | request middleware injection/transform chain | Laravel middleware | Nest Pipes/Interceptors are extension points; no global mutation | INTENTIONAL_DIFFERENCE |
-| RGC-049 | validation rules querying DB | Laravel Rules | recommended DTO validators / custom async validators using EM | DESIGNED |
-| RGC-050 | strict unsafe property protection | security requirement | blocks prototype-sensitive paths + field/relation whitelist | IMPLEMENTED |
+| Feature | PostgreSQL | MySQL | SQL Server |
+| --- | --- | --- | --- |
+| `aggregate.global` | 26 equal | 24 equal, **2 differ** | 24 equal, **2 differ** |
+| `aggregate.relation` | 18 equal | 17 equal, **1 differ** | 17 equal, **1 differ** |
+| `auth.required` | 4 equal | 4 equal | 4 equal |
+| `bulk.create` | 6 equal, 2 decided | 6 equal, 1 decided, **1 differ** | 6 equal, 1 decided, **1 differ** |
+| `bulk.delete` | 7 equal, 1 decided | 7 equal, **1 differ** | 7 equal, **1 differ** |
+| `bulk.update` | 7 equal | 7 equal | 7 equal |
+| `cache` | 5 equal, 3 decided | 5 equal, 3 decided | 5 equal, 3 decided |
+| `connection.aux` | 8 equal, 2 decided | 8 equal, **2 differ** | 8 equal, **2 differ** |
+| `crud.destroy` | 4 equal, 1 decided | 4 equal, **1 differ** | 4 equal, **1 differ** |
+| `crud.get-one` | 7 equal | 7 equal | 7 equal |
+| `crud.index` | 6 equal, 1 decided | 6 equal, 1 decided | 6 equal, 1 decided |
+| `crud.show` | 9 equal, 2 decided | 9 equal, **2 differ** | 9 equal, **2 differ** |
+| `crud.store` | 11 equal | 11 equal | 11 equal |
+| `crud.update` | 10 equal | 10 equal | 10 equal |
+| `crud.validate` | 2 equal, 3 decided | 2 equal, 3 decided | 2 equal, 3 decided |
+| `cursor` | 10 equal, 1 decided | 10 equal, 1 decided | 10 equal, 1 decided |
+| `error.database-read` | 0 equal, 6 decided | 0 equal, **6 differ** | 0 equal, **6 differ** |
+| `error.database-write` | 3 equal, 13 decided | 3 equal, 1 decided, **12 differ** | 3 equal, 1 decided, **12 differ** |
+| `error.malformed` | 16 equal, 1 decided | 16 equal, **1 differ** | 16 equal, **1 differ** |
+| `export.excel` | 10 equal, 3 decided | 10 equal, 3 decided | 10 equal, 2 decided, **1 differ** |
+| `export.pdf` | 4 equal | 4 equal | 4 equal |
+| `export.relation-m2m` | 12 equal, 3 decided | 12 equal, 3 decided | 12 equal, 3 decided |
+| `export.relation-o2m` | 4 equal | 4 equal | 4 equal |
+| `filter.attr` | 15 equal | 15 equal | 15 equal |
+| `filter.groups` | 8 equal | 8 equal | 8 equal |
+| `filter.limits` | 6 equal | 6 equal | 6 equal |
+| `filter.oper` | 39 equal | 38 equal, **1 differ** | 36 equal, **3 differ** |
+| `filter.oper-errors` | 11 equal, 3 decided | 11 equal, **3 differ** | 11 equal, **3 differ** |
+| `filter.relation` | 15 equal | 15 equal | 15 equal |
+| `hierarchy.list` | 32 equal | 32 equal | 32 equal |
+| `hierarchy.show` | 10 equal, 1 decided | 10 equal, 1 decided | 10 equal, 1 decided |
+| `key.composite` | 2 equal, 7 decided | 2 equal, 7 decided | 2 equal, 7 decided |
+| `m2m.create` | 3 equal, 3 decided | 3 equal, 3 decided | 3 equal, 3 decided |
+| `m2m.delete` | 2 equal, 4 decided | 2 equal, 3 decided, **1 differ** | 2 equal, 3 decided, **1 differ** |
+| `m2m.parent-not-user` | 0 equal, 6 decided | 0 equal, 6 decided | 0 equal, 6 decided |
+| `m2m.read` | 4 equal, 8 decided | 4 equal, 8 decided | 4 equal, 8 decided |
+| `m2m.update` | 2 equal, 2 decided | 2 equal, 2 decided | 2 equal, 2 decided |
+| `nested` | 6 equal, 1 decided | 6 equal, 1 decided | 6 equal, 1 decided |
+| `orderby` | 18 equal | 13 equal, **5 differ** | 13 equal, **5 differ** |
+| `page` | 19 equal, 2 decided | 19 equal, 2 decided | 19 equal, 2 decided |
+| `pivot.attach` | 4 equal, 3 decided | 4 equal, 2 decided, **1 differ** | 4 equal, 2 decided, **1 differ** |
+| `pivot.attach-bulk` | 0 equal, 3 decided | 0 equal, 2 decided, **1 differ** | 0 equal, 2 decided, **1 differ** |
+| `pivot.detach` | 0 equal, 2 decided | 0 equal, 2 decided | 0 equal, 2 decided |
+| `pivot.detach-bulk` | 1 equal, 3 decided | 1 equal, 3 decided | 1 equal, 3 decided |
+| `pivot.read` | 3 equal, 6 decided | 3 equal, 6 decided | 3 equal, 6 decided |
+| `pivot.sync` | 1 equal, 6 decided | 1 equal, 5 decided, **1 differ** | 1 equal, 5 decided, **1 differ** |
+| `pivot.toggle` | 0 equal, 2 decided | 0 equal, 2 decided | 0 equal, 2 decided |
+| `pivot.update` | 0 equal, 4 decided | 0 equal, 4 decided | 0 equal, 4 decided |
+| `pivot.update-bulk` | 0 equal, 2 decided | 0 equal, 2 decided | 0 equal, 2 decided |
+| `relation.aggregate` | 4 equal | 3 equal, **1 differ** | 3 equal, **1 differ** |
+| `relation.create` | 9 equal, 2 decided | 9 equal, **2 differ** | 9 equal, **2 differ** |
+| `relation.create-bulk` | 4 equal, 1 decided | 4 equal, **1 differ** | 4 equal, **1 differ** |
+| `relation.delete` | 5 equal | 5 equal | 5 equal |
+| `relation.delete-bulk` | 4 equal | 4 equal | 4 equal |
+| `relation.list` | 17 equal, 1 decided | 17 equal, 1 decided | 17 equal, 1 decided |
+| `relation.oper` | 20 equal, 4 decided | 20 equal, 4 decided | 20 equal, 4 decided |
+| `relation.page` | 4 equal | 4 equal | 4 equal |
+| `relation.show` | 6 equal, 1 decided | 6 equal, 1 decided | 6 equal, 1 decided |
+| `relation.update` | 7 equal, 1 decided | 7 equal, **1 differ** | 7 equal, **1 differ** |
+| `relation.update-bulk` | 3 equal | 3 equal | 3 equal |
+| `relations` | 17 equal, 5 decided | 17 equal, 5 decided | 17 equal, 5 decided |
+| `roles.fields` | 7 equal | 7 equal | 7 equal |
+| `route.module-root` | 1 equal | 1 equal | 1 equal |
+| `route.not-found` | 3 equal, 1 decided | 3 equal, **1 differ** | 3 equal, **1 differ** |
+| `scenario.override` | 0 equal, 8 decided | 0 equal, 8 decided | 0 equal, 8 decided |
+| `select` | 12 equal, 1 decided | 12 equal, 1 decided | 12 equal, 1 decided |
+| `softdelete.force` | 3 equal, 1 decided | 3 equal, **1 differ** | 3 equal, **1 differ** |
+| `softdelete.force-bulk` | 2 equal | 2 equal | 2 equal |
+| `softdelete.param` | 10 equal | 10 equal | 10 equal |
+| `softdelete.restore` | 4 equal | 4 equal | 4 equal |
+| `softdelete.restore-bulk` | 4 equal | 4 equal | 4 equal |
+| `validation.fields` | 16 equal, 2 decided | 16 equal, 1 decided, **1 differ** | 16 equal, 1 decided, **1 differ** |
+| `validation.id-cache` | 0 equal, 2 decided | 0 equal, 2 decided | 0 equal, 2 decided |
+| `validation.rules` | 35 equal, 3 decided | 35 equal, 3 decided | 35 equal, 3 decided |
+| **Total** | 587 equal, 143 decided | 577 equal, 103 decided, **50 differ** | 575 equal, 102 decided, **53 differ** |
 
-## Verification note
+## PostgreSQL, the reference: cases that differ
 
-This matrix distinguishes code presence from executed verification. `VERIFIED` is intentionally not used unless installation, typecheck and runtime tests pass in a dependency-complete environment.
+None.
+
+## MySQL: what differs only there
+
+38 cases differ only in `error.code`, which is the server's own. The rest:
+
+| Case | First difference | Reason |
+| --- | --- | --- |
+| `crud.show.id-overflow` | step1.status: expected 422, got 404 | The server compares a number beyond the column range; no row has it |
+| `filter.oper.like` | step1.body.data.1: expected (absent), got {"id":4,"name":"phone mini"} | The default collation ignores case |
+| `orderby.nulls` | step1.body.data.0.id: expected 9, got 6 | The server sorts NULL first when ascending; PostgreSQL sorts it last |
+| `orderby.belongs-to` | step1.body.data.0.id: expected 1, got 9 | The server sorts NULL first when ascending; PostgreSQL sorts it last |
+| `orderby.nested-relation` | step1.body.data.0.id: expected 8, got 5 | The server sorts NULL first when ascending; PostgreSQL sorts it last |
+| `orderby.has-many` | step1.body.data.0.id: expected 4, got 1 | The server sorts NULL first when ascending; PostgreSQL sorts it last |
+| `orderby.many-to-many` | step1.body.data.0.id: expected 5, got 6 | The server sorts NULL first when ascending; PostgreSQL sorts it last |
+| `aggregate.global.all-functions` | step1.body.data.mean: expected "517.7580000000000000", got "517.758000" | The server gives averages another scale; the number is the same |
+| `aggregate.global.avg-integers` | step1.body.data.a: expected "119.4000000000000000", got "119.4000" | The server gives averages another scale; the number is the same |
+| `aggregate.relation.avg-max` | step1.body.data.0.stars: expected "4.5000000000000000", got "4.5000" | The server gives averages another scale; the number is the same |
+| `relation.aggregate.global` | step1.body.data.stars: expected "4.5000000000000000", got "4.5000" | The server gives averages another scale; the number is the same |
+| `error.malformed.nul-byte` | step1.status: expected 422, got 200 | The server stores a NUL character, and D22 keeps its 200 |
+
+## SQL Server: what differs only there
+
+37 cases differ only in `error.code`, which is the server's own. The rest:
+
+| Case | First difference | Reason |
+| --- | --- | --- |
+| `crud.show.id-overflow` | step1.status: expected 422, got 404 | The server compares a number beyond the column range; no row has it |
+| `filter.oper.like` | step1.body.data.1: expected (absent), got {"id":4,"name":"phone mini"} | The default collation ignores case |
+| `filter.oper.regexp` | step1.status: expected 200, got 400 | SQL Server 2022 has no regular expressions |
+| `filter.oper.not-regexp` | step1.status: expected 200, got 400 | SQL Server 2022 has no regular expressions |
+| `filter.oper-errors.bad-regexp` | step1.status: expected 422, got 400 | SQL Server 2022 has no regular expressions |
+| `orderby.nulls` | step1.body.data.0.id: expected 9, got 6 | The server sorts NULL first when ascending; PostgreSQL sorts it last |
+| `orderby.belongs-to` | step1.body.data.0.id: expected 1, got 9 | The server sorts NULL first when ascending; PostgreSQL sorts it last |
+| `orderby.nested-relation` | step1.body.data.0.id: expected 8, got 5 | The server sorts NULL first when ascending; PostgreSQL sorts it last |
+| `orderby.has-many` | step1.body.data.0.id: expected 4, got 1 | The server sorts NULL first when ascending; PostgreSQL sorts it last |
+| `orderby.many-to-many` | step1.body.data.0.id: expected 5, got 6 | The server sorts NULL first when ascending; PostgreSQL sorts it last |
+| `aggregate.global.all-functions` | step1.body.data.mean: expected "517.7580000000000000", got "517.758000" | The server gives averages another scale; the number is the same |
+| `aggregate.global.avg-integers` | step1.body.data.a: expected "119.4000000000000000", got "119.4" | The server gives averages another scale; the number is the same |
+| `aggregate.relation.avg-max` | step1.body.data.0.stars: expected "4.5000000000000000", got "4.5" | The server gives averages another scale; the number is the same |
+| `relation.aggregate.global` | step1.body.data.stars: expected "4.5000000000000000", got "4.5" | The server gives averages another scale; the number is the same |
+| `export.excel.products` | step1.xlsx.Worksheet.1.10: expected "{\"tags\":[\"usb-c\",\"hdmi\"],\"color\":\"silver\",\"ports\":3}", got "{\"color\":\"silver\",\"ports\":3,\"tags\":[\"usb-c | JSON is stored as text, with its keys as written; jsonb reorders them |
+| `error.malformed.nul-byte` | step1.status: expected 422, got 200 | The server stores a NUL character, and D22 keeps its 200 |
+
+The reasons are in [INTENTIONAL_DIFFERENCES.md](INTENTIONAL_DIFFERENCES.md).

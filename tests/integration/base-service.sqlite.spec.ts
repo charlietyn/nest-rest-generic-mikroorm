@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MikroORM } from '@mikro-orm/sqlite';
-import { EntitySchema } from '@mikro-orm/core';
+import { ArrayType, EntitySchema } from '@mikro-orm/core';
 import {
   BaseService,
   MikroOrmAdapter,
@@ -16,6 +16,7 @@ interface Item {
   id: number;
   name: string;
   secret?: string | null;
+  labels?: string[] | null;
   deletedAt?: Date | null;
 }
 const Item = new EntitySchema<Item>({
@@ -24,13 +25,14 @@ const Item = new EntitySchema<Item>({
     id: { type: 'integer', primary: true, autoincrement: true },
     name: { type: 'string' },
     secret: { type: 'string', nullable: true },
+    labels: { type: ArrayType, nullable: true },
     deletedAt: { type: 'datetime', nullable: true },
   },
 });
 registerRestEntity<Item>(Item, {
   model: 'Item',
   primaryKey: 'id',
-  allowedFields: ['id', 'name', 'deletedAt'],
+  allowedFields: ['id', 'name', 'labels', 'deletedAt'],
   hiddenFields: ['secret'],
   softDeleteField: 'deletedAt',
 });
@@ -103,6 +105,12 @@ describe('BaseService on SQLite', () => {
     const [row] = await orm.em.fork().find(Item, { name: 'WithSecret' });
     expect(row?.secret).toBe('classified');
     await expect(service.list({ attr: { secret: 'x' } })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('keeps a list in an array column and refuses it in a text one', async () => {
+    await service.create({ name: 'listed', labels: ['a', 'b'] });
+    expect((await list({ attr: { name: 'listed' } })).data).toMatchObject([{ labels: ['a', 'b'] }]);
+    await expect(service.create({ name: ['a'] })).rejects.toThrow('Invalid value');
   });
 
   it('nests children under their parent', async () => {

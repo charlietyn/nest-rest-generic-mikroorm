@@ -1,192 +1,144 @@
 # nest-rest-generic-mikroorm
 
-MikroORM implementation of the `rest-generic-class` family for NestJS.
+REST resources for NestJS over MikroORM, with the HTTP contract of the Laravel package `rest-generic-class`:
+lists with filters, relations, aggregates and pages, writes, soft deletes, trees, exports, and endpoints for
+relations and pivots.
 
-It keeps the compact architecture and public vocabulary of the TypeORM and Sequelize siblings while using MikroORM natively: EntityManager, EntityRepository, Unit of Work, Identity Map, `populate`, partial `fields`, criteria filters and `transactional()`.
+The contract lives in a core (`src/core`) shared with the TypeORM and Sequelize libraries. This package adds the
+MikroORM adapter. Coming from version 1? Read [CHANGELOG.md](CHANGELOG.md) first: the API changed.
 
 ## Requirements
 
-- Node.js 24 LTS or newer
-- NestJS 11
-- MikroORM 6 or 7 (`@mikro-orm/core`, `@mikro-orm/nestjs`)
+Node.js 22 or newer, an Express application, and one of these tested combinations:
 
-New to the codebase? Start with **[docs/GUIDE_FOR_JUNIORS.md](docs/GUIDE_FOR_JUNIORS.md)**.
+| MikroORM | `@mikro-orm/nestjs` | NestJS |
+| --- | --- | --- |
+| 6.6 | 6.1 | 11 |
+| 7.2 | 7.1 | 11 |
+| 7.2 | 7.1 | 12 |
 
-## Install
+MikroORM 6 with NestJS 12 is not possible: `@mikro-orm/nestjs` 6 does not accept it.
+PostgreSQL is the reference. MySQL and SQL Server run the same contract with the
+[differences of each server](docs/INTENTIONAL_DIFFERENCES.md#by-database).
 
 ```bash
 npm install @charlietyn/nest-rest-generic-mikroorm @mikro-orm/core @mikro-orm/nestjs @mikro-orm/postgresql
+npm install exceljs pdfkit   # only for the exports
 ```
 
-Use the driver appropriate for your database.
+The package has an ES module and a CommonJS build. MikroORM 7 is ESM only; Node 22 loads it from CommonJS too.
 
-## Root registration
+## Use
 
 ```ts
+// app.module.ts
 @Module({
   imports: [
-    MikroOrmModule.forRoot({...}),
-    GenericRestModule.forRoot({
-      filtering: { maxDepth: 5, maxConditions: 100 },
-      cache: { enabled: false },
-    }),
+    MikroOrmModule.forRoot({ ...options, forceUtcTimezone: true }),
+    GenericRestModule.forRoot({ config: { filtering: { maxDepth: 5 } }, userModel: User, validator }),
   ],
 })
 export class AppModule {}
+
+// main.ts
+useLaravelBodies(app); // a broken JSON body answers 406, after the guards
+app.useGlobalFilters(app.get(RestExceptionFilter));
 ```
 
-## Entity
-
-REST metadata is attached to an entity in whichever style your MikroORM version
-uses. Both forms write to the same registry, so the rest of the library does not
-care which one you picked.
-
-**MikroORM 7** — decorators were removed from `@mikro-orm/core`, so entities are
-declared with `defineEntity` and registered with `registerRestEntity`:
+Declare what a client may see of each entity. Names are those of the **columns**, in requests and answers.
 
 ```ts
-import { defineEntity, type InferEntity } from '@mikro-orm/core';
-import { registerRestEntity } from '@charlietyn/nest-rest-generic-mikroorm';
-
-export const Product = defineEntity({
-  name: 'Product',
-  properties: (p) => ({
-    id: p.integer().primary(),
-    name: p.string(),
-    price: p.decimal(),
-    category: p.manyToOne(Category),
-    deletedAt: p.datetime().nullable(),
-  }),
-});
-export type Product = InferEntity<typeof Product>;
-
-registerRestEntity<Product>(Product, {
-  model: 'Product',
-  primaryKey: 'id',
-  relations: ['category'],
-  allowedFields: ['id', 'name', 'price', 'deletedAt'],
-  softDeleteField: 'deletedAt',
-});
-```
-
-**MikroORM 6** — the class decorator still works:
-
-```ts
-@RestGenericEntity<Product>({
-  model: 'Product',
-  primaryKey: 'id',
-  relations: ['category'],
-  allowedFields: ['id', 'name', 'price', 'deletedAt'],
-  softDeleteField: 'deletedAt',
+@RestModel({
+  relations: ['category', 'tags'],   // may be loaded, filtered and sorted by
+  hidden: ['internal_code'],         // never returned, filtered or sorted by
+  softDelete: 'deleted_at',
+  aggregates: { '*': ['count'], price: ['sum', 'avg'] },
 })
 @Entity()
-export class Product {
-  @PrimaryKey() id!: number;
-  @Property() name!: string;
-}
+export class Product { /* MikroORM's mapping */ }
 ```
 
-> A self-referencing relation must defer the whole property —
-> `parent: () => p.manyToOne(Node).nullable()`. Passing the arrow to `manyToOne`
-> instead (`p.manyToOne(() => Node)`) resolves the entity name to `''` and entity
-> discovery fails.
-
-## Service
+Entities made with `defineEntity` or `EntitySchema` use `registerModelOptions(Product, { … })`.
 
 ```ts
 @Injectable()
 export class ProductService extends BaseService<Product> {
-  constructor(
-    em: EntityManager,
-    @Inject(REST_GENERIC_CONFIG) config: RestGenericConfig,
-    cache: RgcCacheService,
-  ) {
-    super(em, Product, config, cache);
+  constructor(@InjectRestRuntime() runtime: CoreRuntime) {
+    super(runtime, Product);
   }
 }
-```
 
-## Controller inheritance
-
-```ts
 @Controller('products')
-export class ProductController extends RestController<Product> {
+export class ProductController extends RestController {
   constructor(service: ProductService) {
-    super(service);
+    super(service, { relations: { tags: { writes: 'links', pivotColumns: ['position'] } } });
   }
 }
 ```
-
-The controller inherits generic actions for list, one, show, create, update, bulk update, delete, restore, force delete and export. This intentionally matches the generic-controller approach used by the sibling packages.
-
-## HTTP query contract
-
-Supported keys:
-
-- `attr` / `eq`
-- `oper`
-- `relations`
-- `_nested`
-- `select`
-- `orderby`
-- `pagination`
-- `hierarchy`
-- `soft_delete`
-- `cache`, `cache_ttl`
-- export `columns`, `filename`
-
-Example:
 
 ```http
-GET /products?relations=["category:id,name"]&oper={"and":["price|>=|10"]}&pagination={"page":1,"pageSize":20}
+GET /products?select=["id","name"]&relations=["category:id,name"]&oper={"and":["price|>=|10"]}&pagination={"page":1,"pageSize":20}
 ```
 
-## Dynamic filtering
+**Validation is yours.** Without a `validator`, payloads are only reduced to the columns that exist. See
+`RequestValidator` and `DatabaseRules` in [the core's guide](src/core/README.md).
 
-`oper` accepts leaf strings `field|operator|value`, logical groups and relation nodes. Input is validated against maximum depth/condition count, allowed operators, relation whitelist and optional field whitelist before criteria are handed to MikroORM.
+## Several databases
 
-Boolean query keys (`soft_delete`, `_nested`, `cache`, `hierarchy`) are coerced
-from their string form, so `?soft_delete=true` behaves the same as a JSON body
-carrying a real boolean.
-
-### The `regexp` operator is opt-in
-
-`regexp` / `not regexp` compile a caller-supplied pattern with `new RegExp(...)`,
-which lets a crafted request hang the event loop. They are supported but **not**
-in `DEFAULT_ALLOWED_OPERATORS`. Enable them only for trusted endpoints:
+Give each `MikroOrmModule.forRoot` a `contextName` and list them. Each entity is found in the context that registers it.
 
 ```ts
-GenericRestModule.forRoot({
-  filtering: {
-    allowedOperators: [...DEFAULT_ALLOWED_OPERATORS, 'regexp', 'not regexp'],
+MikroOrmModule.forRoot({ ...main, contextName: 'main' }),
+MikroOrmModule.forRoot({ ...audit, contextName: 'audit' }),
+GenericRestModule.forRoot({ connections: ['main', 'audit'] }),
+```
+
+MikroORM cannot map a relation between databases. Declare it, and it is loaded and filtered in batches:
+
+```ts
+@RestModel({
+  relations: ['notes'],
+  crossConnectionRelations: {
+    notes: { kind: 'hasMany', target: () => AuditNote, localKey: 'id', foreignKey: 'product_id' },
   },
 })
 ```
 
-## Serialization
+Each transaction belongs to one database. A failure on one does not undo what another already committed.
 
-Serialization uses MikroORM `wrap(entity).toObject()` on already-loaded entities only. It never performs population and therefore cannot create SQL merely because an API response is serialized.
+## Transactions
 
-## Caching
-
-Caching is opt-in. A storage-neutral `CacheStore` interface and a default in-memory store are included. Cache keys can vary by headers and are invalidated by per-model version increments after successful writes.
-
-## Testing
-
-```bash
-npm test
-npm run typecheck
-npm run build
-npm run lint
+```ts
+await adapter.transactions.run('default', async (tx) => {
+  await products.create({ … });
+  await orders.create({ … });            // same transaction
+  tx.afterCommit(() => queue.add(…));    // once, after the outermost commit; never after a rollback
+});
 ```
 
-The integration suite uses SQLite in memory.
+Services called inside `run()` join it. Calling one inside your own `em.transactional()` is refused, because its
+writes would commit apart from yours. `tx.native` is the `EntityManager` of the transaction.
 
-## Documentation
+## How it uses MikroORM
 
-- `docs/GUIDE_FOR_JUNIORS.md` — start here
-- `docs/PARITY_MATRIX.md`
-- `docs/ARCHITECTURE.md`
-- `docs/MIGRATION_FROM_LARAVEL.md`
-- `docs/INTENTIONAL_DIFFERENCES.md`
-- `docs/VERIFICATION.md`
+- Each request reads and writes with its own fork of the entity manager. Nothing loaded by one is seen by another.
+- Writes go through the Unit of Work: hooks, subscribers, versions and custom types apply. Links of a pivot are
+  written in one native statement, without hooks.
+- Reads use the query builder and return rows, not entities: the ORM's global filters do not apply. Relations are
+  loaded by the core, one query per relation and 500 keys (`config.relations.batchSize`), not by `populate`.
+- MikroORM writes the values into the statement itself, escaped by the platform; it does not send bound parameters
+  to the driver, in either version. Do not disable MySQL's backslash escapes (`NO_BACKSLASH_ESCAPES`).
+
+## Development
+
+```bash
+npm run lint && npm run typecheck && npm run build && npm test
+npm run contract -- postgres 18220          # the contract, against a real database
+bash tests/contract/compat.sh <tarball> <directory>   # the combinations above
+npm run core:check                          # src/core is a copy: never edit it here
+```
+
+Tests need the disposable databases described in `tests/contract/support/database.ts`.
+
+More: [differences](docs/INTENTIONAL_DIFFERENCES.md) · [parity](docs/PARITY_MATRIX.md) ·
+[architecture](docs/ARCHITECTURE.md) · [first steps](docs/GUIDE_FOR_JUNIORS.md)
