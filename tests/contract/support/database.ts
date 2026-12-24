@@ -50,6 +50,13 @@ export function ormOptions(database: Database, connection: Connection, extra: Op
   };
 }
 
+/** The usual collation of each engine, set by name so that every library is compared on the same schema. */
+const COLLATION: Readonly<Record<Database, string>> = {
+  postgres: '',
+  mysql: ' CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci',
+  mssql: ' COLLATE SQL_Latin1_General_CP1_CI_AS',
+};
+
 type Execute = (sql: string) => Promise<unknown>;
 
 /** Runs statements on one physical connection. */
@@ -168,7 +175,7 @@ export async function createDatabases(database: Database): Promise<void> {
         const name = databaseName(connection);
         if (!/^agent_mikroorm\w*$/.test(name)) throw new Error(`Refusing to drop '${name}'.`);
         await execute(`DROP DATABASE IF EXISTS ${name}${database === 'postgres' ? ' WITH (FORCE)' : ''}`);
-        await execute(`CREATE DATABASE ${name}`);
+        await execute(`CREATE DATABASE ${name}${COLLATION[database]}`);
       }
     }, false);
   } finally {
