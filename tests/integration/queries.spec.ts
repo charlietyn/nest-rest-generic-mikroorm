@@ -3,10 +3,11 @@ import { EntitySchema, MikroORM } from '@mikro-orm/core';
 import {
   BaseService,
   MikroOrmAdapter,
+  SYSTEM_CONTEXT,
   createCoreRuntime,
   registerModelOptions,
 } from '@charlietyn/nest-rest-generic-mikroorm';
-import type { CoreRuntime, Row } from '@charlietyn/nest-rest-generic-mikroorm';
+import type { CoreRuntime, RequestContext, Row } from '@charlietyn/nest-rest-generic-mikroorm';
 import { AuditNotes, Categories, MAIN_ENTITIES, Products, Tags, Users } from '../contract/support/entities.js';
 import { DATABASE } from '../contract/support/client.js';
 import { createDatabases, ormOptions, resetDatabase } from '../contract/support/database.js';
@@ -211,6 +212,36 @@ describe('transactions', () => {
   it('refuses to open a second transaction inside one of the application', async () => {
     const inside = main.em.fork().transactional(() => tags.create({ name: 'x' }));
     await expect(inside).rejects.toThrow('transactions.run()');
+  });
+});
+
+describe('fields by role', () => {
+  const as = (...roles: string[]): RequestContext => {
+    const { internal: _internal, ...context } = SYSTEM_CONTEXT;
+    return { ...context, user: { id: 1, roles } };
+  };
+  const stored = async () => (await adapter.reads.find({
+    model: adapter.metadata.describe(Products),
+    columns: ['id', 'name', 'price', 'stock'].map((column) => ({ column, as: column })),
+    where: { kind: 'keys', column: 'id', values: [1, 2] },
+    order: [{ kind: 'column', column: 'id', direction: 'asc' }],
+  })) as { name: string; price: string; stock: number }[];
+
+  // Products declares fieldsByRole, and neither the runtime nor the service sets a mode.
+  it('protect a model that declares them, without any mode', async () => {
+    const [one, two] = await stored();
+    const service = new BaseService(runtime, Products);
+    await service.update(1, { name: 'by nobody', price: '0.01', stock: 1 }, as());
+    await service.updateMany([{ id: 2, name: 'by an editor', price: '0.01', stock: 7 }], as('Editor'));
+    expect(await stored()).toMatchObject([
+      { name: 'by nobody', price: one?.price, stock: one?.stock },
+      { name: 'by an editor', price: two?.price, stock: 7 },
+    ]);
+  });
+
+  it('are only disabled by an explicit off', async () => {
+    await new BaseService(runtime, Products, { fieldWriteMode: 'off' }).update(1, { price: '0.01' }, as());
+    expect((await stored())[0]?.price).toBe('0.01');
   });
 });
 

@@ -230,6 +230,8 @@ export async function createCatalogApp(database: Database, options: GenericRestM
       GenericRestModule.forRoot({
         connections: ['main', 'aux'],
         userModel: Users,
+        // The recorded Laravel routes have no role.filter middleware. The two that do set their own mode.
+        fieldWriteMode: 'off',
         validator: (adapter) => new CatalogValidator(adapter, catalogRules),
         ...options,
       }),

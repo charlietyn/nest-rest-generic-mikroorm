@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0-rc.0 (not published)
+## 2.0.0-rc.1 (not published)
 
 The library now serves the REST contract of the Laravel package `rest-generic-class` through a core shared,
 byte for byte, with the TypeORM and Sequelize libraries. This package adds the MikroORM adapter.
@@ -28,6 +28,7 @@ byte for byte, with the TypeORM and Sequelize libraries. This package adds the M
 | cursor: the last key | opaque cursor, as in Laravel |
 | `cache`, `cache_ttl`, `soft_delete` in the request | ignored: a client cannot choose the cache nor list trashed rows |
 | `filtering.allowedOperators` | removed: the operators are those of the contract |
+| `fieldsByRole` was only metadata for helpers | protects the model by itself: fields the caller's roles do not hold are dropped. `fieldWriteMode: 'strict'` answers 403; only an explicit `'off'` disables it |
 | Creating answers `201` | answers `200`; creating under a relation answers `201` |
 | Nest's exceptions for database errors | `RestExceptionFilter`: 409, 422… without SQL, tables or values |
 

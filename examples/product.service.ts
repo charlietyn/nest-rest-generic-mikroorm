@@ -5,6 +5,6 @@ import { Product } from './product.entity.js';
 @Injectable()
 export class ProductService extends BaseService<Product> {
   constructor(@InjectRestRuntime() runtime: CoreRuntime) {
-    super(runtime, Product, { fieldWriteMode: 'silent' });
+    super(runtime, Product);
   }
 }
