@@ -106,6 +106,18 @@ in a service. Only an explicit `'off'` disables it.
 **Validation is yours.** Without a `validator`, payloads are only reduced to the columns that exist. See
 `RequestValidator` and `DatabaseRules` in [the core's guide](src/core/README.md).
 
+### Limits
+
+`GenericRestModule.forRoot({ config: { filtering: { … } } })`. Going over any of them is a 400.
+
+| Option | Default | Limits |
+| --- | --- | --- |
+| `maxDepth`, `maxConditions` | 5, 100 | levels and conditions of `oper` |
+| `maxRelationDepth` | 5 | levels of a path in `relations`: `reviews.user` is two. No statement is sent for a longer one |
+| `maxPageSize` | none | rows of a list, tree or export, with pages or without. A list is refused, never cut |
+
+Without `maxPageSize` a list without `pagination` returns every row, as in Laravel. Set it for public endpoints.
+
 ## Several databases
 
 Give each `MikroOrmModule.forRoot` a `contextName` and list them. Each entity is found in the context that registers it.

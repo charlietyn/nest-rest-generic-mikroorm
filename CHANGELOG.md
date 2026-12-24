@@ -11,6 +11,7 @@ byte for byte, with the TypeORM and Sequelize libraries. This package adds the M
 - Aggregates, relation filters and sorts, composite keys, hierarchy, exports, field rules by role.
 - Several MikroORM contexts (one per database) in one application, with relations between them.
 - `useLaravelBodies`, `RestExceptionFilter`, `RestModel`, `RestPivot`, `DatabaseRules` and the rest of the core API.
+- `filtering.maxPageSize`: the most rows a list, tree or export may answer. No limit by default.
 - `MikroOrmAdapter`, with `transactions.run()` and `afterCommit`.
 
 ### Changed (breaking)
@@ -28,6 +29,7 @@ byte for byte, with the TypeORM and Sequelize libraries. This package adds the M
 | cursor: the last key | opaque cursor, as in Laravel |
 | `cache`, `cache_ttl`, `soft_delete` in the request | ignored: a client cannot choose the cache nor list trashed rows |
 | `filtering.allowedOperators` | removed: the operators are those of the contract |
+| `relations` of any depth | at most 5 levels (`filtering.maxRelationDepth`); a longer path answers 400 |
 | `fieldsByRole` was only metadata for helpers | protects the model by itself: fields the caller's roles do not hold are dropped. `fieldWriteMode: 'strict'` answers 403; only an explicit `'off'` disables it |
 | Creating answers `201` | answers `200`; creating under a relation answers `201` |
 | Nest's exceptions for database errors | `RestExceptionFilter`: 409, 422… without SQL, tables or values |

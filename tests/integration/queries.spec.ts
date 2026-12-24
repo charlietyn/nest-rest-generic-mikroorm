@@ -150,6 +150,19 @@ describe('queries sent to the driver', () => {
 });
 
 
+describe('maxPageSize', () => {
+  it('refuses a longer list after reading one row too many, and never cuts it', async () => {
+    const limited = (maxPageSize: number) =>
+      new BaseService(createCoreRuntime({ adapter, config: { filtering: { maxPageSize } } }), Tags);
+    expect(rows(await limited(5).list())).toHaveLength(5);
+    const { result, statements } = await counter.during(() => limited(4).list().catch((error: unknown) => error));
+    expect(result).toMatchObject({ status: 400 });
+    expect(statements).toHaveLength(1);
+    await expect(limited(4).list({ pagination: { pageSize: 5 } })).rejects.toMatchObject({ status: 400 });
+    expect(rows(await limited(4).list({ pagination: { pageSize: 4 } }))).toHaveLength(4);
+  });
+});
+
 describe('identity map', () => {
   it('is never shared between requests, nor with the application', async () => {
     const plain = new BaseService(runtime, Tags);

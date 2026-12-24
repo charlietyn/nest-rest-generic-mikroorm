@@ -142,6 +142,27 @@ describe('limits', () => {
   });
 });
 
+describe('depth of loaded relations', () => {
+  // Category 3 has a parent; the first row, which `one` would answer without the filter, is a root.
+  const levels = (count: number) => ({
+    relations: [Array.from({ length: count }, () => 'parent').join('.')],
+    oper: { and: ['id|=|3'] },
+  });
+
+  it.each(['catalog/categories', 'catalog/categories/3', 'catalog/categories/one', 'catalog/categories/export-excel'])(
+    'a sixth level sends no statement: %s',
+    async (path) => {
+      const allowed = await counter.during(() => get(path, levels(5)));
+      expect(allowed.result.status).toBe(200);
+      expect(allowed.statements.length).toBeGreaterThan(1);
+      const refused = await counter.during(() => get(path, levels(6)));
+      expect(refused.result.status).toBe(400);
+      expect(refused.result.text).toContain('Maximum relation depth (5) exceeded.');
+      expect(refused.statements).toEqual([]);
+    },
+  );
+});
+
 describe('cache', () => {
   it('answers without queries until a write commits', async () => {
     const read = () => counter.during(() => list('rgc/cached/tags'));

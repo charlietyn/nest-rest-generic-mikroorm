@@ -8,6 +8,7 @@
 - Pivot tables have no public resource. An update cannot move a record to another parent unless the relation allows it.
 - `soft_delete` in a request is ignored: trashed rows are never listed.
 - An invalid relation filter is a 400, not an unfiltered list.
+- A path in `relations` has at most 5 levels; Laravel has no limit.
 - A write invalidates the cache of its model, whichever service made it.
 - Relations load even if their key was not selected. Cycles in a tree are cut, not dropped.
 - Database errors carry a type, a code and a field; never SQL, table names or values.
