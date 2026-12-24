@@ -26,6 +26,25 @@ npm install @charlietyn/nest-rest-generic-mikroorm @mikro-orm/core @mikro-orm/ne
 npm install exceljs pdfkit   # only for the exports
 ```
 
+### A clean `npm audit`
+
+`exceljs` 4.4 and the drivers of MikroORM 6 depend on versions with known vulnerabilities, and npm lets only the
+application replace them. Add to its `package.json` the entries of what it installs:
+
+```json
+{
+  "overrides": {
+    "exceljs": { "unzipper": "0.12.5", "uuid": "11.1.1" },
+    "@mikro-orm/mysql": { "mysql2": "3.25.0" },
+    "@mikro-orm/mssql": { "tedious": "20.6.0" }
+  }
+}
+```
+
+The last two are only for MikroORM 6: version 7 already uses them. With these overrides `compat.sh` finds no
+vulnerabilities and the contract gives the same answers. If npm had already installed the old versions, delete
+`node_modules` and `package-lock.json` first.
+
 The package has an ES module and a CommonJS build. MikroORM 7 is ESM only; Node 22 loads it from CommonJS too.
 
 ## Use
@@ -79,6 +98,10 @@ export class ProductController extends RestController {
 ```http
 GET /products?select=["id","name"]&relations=["category:id,name"]&oper={"and":["price|>=|10"]}&pagination={"page":1,"pageSize":20}
 ```
+
+`fieldsByRole: { Administrator: ['price'] }` in `@RestModel` protects those columns by itself: callers without the
+role cannot write them. The fields are dropped, or answered with 403 if `fieldWriteMode` is `'strict'`, in the module or
+in a service. Only an explicit `'off'` disables it.
 
 **Validation is yours.** Without a `validator`, payloads are only reduced to the columns that exist. See
 `RequestValidator` and `DatabaseRules` in [the core's guide](src/core/README.md).
