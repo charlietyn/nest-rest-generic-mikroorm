@@ -36,14 +36,14 @@ export class MikroOrmWrites implements WritePort {
 
   async insert(model: ModelDefinition, values: Row, tx: TransactionHandle): Promise<Row> {
     const mapped = this.catalog.entityOf(model);
-    const { meta, columns, context } = mapped;
+    const { meta, columns } = mapped;
     const em = unitOf(tx, model.connection);
     const entity = em.create(entityRef(meta), toEntityData(mapped, values) as never, { partial: true });
     await em
       .persist(entity)
       .flush()
       .catch((error: unknown) => {
-        throw asDriverFailure(error, meta, context.dialect);
+        throw asDriverFailure(error, mapped);
       });
     const key = Object.fromEntries(
       model.keyColumns.map((name) => {
@@ -63,7 +63,7 @@ export class MikroOrmWrites implements WritePort {
       for (const entity of entities) em.assign(entity, data as never, { mergeObjectProperties: false });
       await em.flush();
     } catch (error) {
-      throw asDriverFailure(error, mapped.meta, mapped.context.dialect);
+      throw asDriverFailure(error, mapped);
     }
     const moved = Object.fromEntries(model.keyColumns.map((name) => [name, values[name] ?? key[name]] as const));
     return this.stored(model, moved, tx);
@@ -155,7 +155,11 @@ export class MikroOrmPivots implements PivotPort {
         [pivot.relatedKey]: id,
       }),
     }));
-    for (const batch of chunk(rows, BATCH)) await em.insertMany(entityRef(entity.meta), batch);
+    try {
+      for (const batch of chunk(rows, BATCH)) await em.insertMany(entityRef(entity.meta), batch);
+    } catch (error) {
+      throw asDriverFailure(error, entity);
+    }
   }
 
   async detach(
@@ -188,9 +192,13 @@ export class MikroOrmPivots implements PivotPort {
       return (await this.reads.links(relation, { parentKeys: [parentKey], relatedKeys: [relatedKey] }, tx)).length;
     }
     const data = { ...filled(entity, 'onUpdate', em), ...toEntityData(entity, values) };
-    return em.nativeUpdate(entityRef(entity.meta), linkWhere(entity, pivot, parentKey, [relatedKey]), data, {
-      filters: false,
-    });
+    try {
+      return await em.nativeUpdate(entityRef(entity.meta), linkWhere(entity, pivot, parentKey, [relatedKey]), data, {
+        filters: false,
+      });
+    } catch (error) {
+      throw asDriverFailure(error, entity);
+    }
   }
 }
 

@@ -25,6 +25,7 @@ export class MikroOrmAdapter implements OrmAdapter {
   constructor(instances: Readonly<Record<string, OrmInstance>>, options: MikroOrmAdapterOptions = {}) {
     this.connections = new ContextRegistry(instances);
     this.metadata = new EntityCatalog(this.connections);
+    this.metadata.assertPivots();
     this.reads = new MikroOrmReads(this.metadata);
     this.writes = new MikroOrmWrites(this.metadata, this.reads);
     this.pivots = new MikroOrmPivots(this.metadata, this.reads);

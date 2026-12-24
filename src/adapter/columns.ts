@@ -84,7 +84,7 @@ export function toEntityData({ columns, meta, context: { dialect } }: MappedEnti
     const column = columns.get(name);
     if (!column) throw new Error(`${meta.className} has no column '${name}'.`);
     const { property, index } = column;
-    const converted = toProperty(column, value, dialect);
+    const converted = toRuntimeType(column, toProperty(column, value, dialect), dialect);
     if (property.embedded) assignEmbedded(data, property, converted, meta);
     else if (property.fieldNames.length === 1) data[property.name] = converted;
     else {
@@ -131,6 +131,51 @@ function toProperty(column: MappedColumn, value: unknown, dialect: Dialect): unk
     default:
       return value;
   }
+}
+
+/**
+ * The type the application declared: MikroORM refuses any other when it assigns to an entity. A value that
+ * would lose digits, or that is not of the type, is left as it came: the ORM or the database refuses it.
+ */
+function toRuntimeType(column: MappedColumn, value: unknown, dialect: Dialect): unknown {
+  const { type, property } = column;
+  if (property.kind !== ReferenceKind.SCALAR || type === 'json') return value;
+  switch (property.runtimeType) {
+    case 'string':
+      if (typeof value === 'number') return plainNumber(value);
+      return typeof value === 'boolean' || typeof value === 'bigint' ? String(value) : value;
+    case 'bigint':
+      if (typeof value === 'number' && Number.isInteger(value)) return BigInt(value);
+      return typeof value === 'string' && /^\s*[+-]?\d+\s*$/.test(value) ? BigInt(value.replace('+', '')) : value;
+    case 'number':
+      return typeof value === 'string' && (type === 'integer' || type === 'decimal') ? toNumber(value, column, dialect) : value;
+    default:
+      return value;
+  }
+}
+
+/** Without an exponent, which SQL Server does not read in a decimal. */
+function plainNumber(value: number): string {
+  const written = String(value);
+  const [, fraction = '', exponent] = /^-?\d(?:\.(\d+))?e([+-]\d+)$/.exec(written) ?? [];
+  if (exponent === undefined) return written;
+  return Number(exponent) > 0 ? BigInt(value).toString() : value.toFixed(Math.min(100, fraction.length - Number(exponent)));
+}
+
+/**
+ * Text as a number, unless a number would lose digits. A fraction for an integer is refused here: MikroORM 6
+ * would make it a number, and PostgreSQL would round it.
+ */
+function toNumber(value: string, column: MappedColumn, dialect: Dialect): number | string {
+  const number = Number(value);
+  if (column.type === 'integer') {
+    if (!/^\s*[+-]?\d+\s*$/.test(value)) throw new InvalidColumnValueError(column, dialect);
+    return Number.isSafeInteger(number) ? number : value;
+  }
+  if (value.trim() === '' || !Number.isFinite(number)) return value;
+  const approximate = /^(real|double|float)/i.test(column.property.columnTypes?.[0] ?? '');
+  const digits = value.replace(/e.*$/i, '').replace(/\D/g, '').replace(/^0+/, '');
+  return approximate || digits.length <= 15 ? number : value;
 }
 
 /** Never the time zone of the server. An offset is ignored: Laravel stores the time as it was written. */

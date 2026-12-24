@@ -1,6 +1,8 @@
-import type { Dictionary, EntityMetadata, EntityProperty } from '@mikro-orm/core';
+import type { Dictionary, EntityProperty } from '@mikro-orm/core';
+import { InvalidColumnValueError } from '../core/column-values.js';
 import { detectDriverError } from '../core/database-errors.js';
 import type { Dialect, DriverError } from '../core/ports.js';
+import type { MappedEntity } from './metadata.js';
 
 const NOT_NULL: Readonly<Record<Dialect, string>> = {
   postgres: '23502',
@@ -12,8 +14,9 @@ const NOT_NULL: Readonly<Record<Dialect, string>> = {
 };
 
 const REQUIRED = /^Value for [\w$]+\.([\w$]+) is required|^You must pass a non-null value to the property ([\w$]+) of/;
+const WRONG_TYPE = /^Trying to set [^.\s]+\.([\w$.]+) of type /;
 
-/** MikroORM checks required properties before the database does; the answer has to be the same. */
+/** MikroORM checks required properties, and the types of the values, before the database does; the answer has to be the same. */
 class RequiredColumnError extends Error {
   constructor(
     readonly column: string,
@@ -23,8 +26,13 @@ class RequiredColumnError extends Error {
   }
 }
 
-export function asDriverFailure(error: unknown, meta: EntityMetadata, dialect: Dialect): unknown {
+export function asDriverFailure(error: unknown, { meta, columns, context: { dialect } }: MappedEntity): unknown {
   if (!(error instanceof Error)) return error;
+  const mistyped = WRONG_TYPE.exec(error.message)?.[1];
+  if (mistyped !== undefined) {
+    const column = [...columns.values()].find(({ property }) => [property.name, property.embedded?.join('.')].includes(mistyped));
+    return new InvalidColumnValueError(column ?? { name: mistyped, type: 'unknown' }, dialect);
+  }
   const name = REQUIRED.exec(error.message)?.slice(1).find((group) => group !== undefined);
   const property = name === undefined ? undefined : (meta.properties as Dictionary<EntityProperty>)[name];
   return property?.fieldNames[0] === undefined ? error : new RequiredColumnError(property.fieldNames[0], dialect);

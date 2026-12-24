@@ -29,6 +29,17 @@ export class EntityCatalog implements MetadataPort {
 
   constructor(private readonly contexts: ContextRegistry) {}
 
+  /** Refuses at start a many-to-many relation that could never be served. */
+  assertPivots(): void {
+    for (const context of this.contexts.all) {
+      for (const meta of entitiesOf(context)) {
+        for (const property of meta.relations) {
+          if (property.kind === ReferenceKind.MANY_TO_MANY) relationOf(meta.class as object, meta, property, context);
+        }
+      }
+    }
+  }
+
   readonly describe = (ref: ModelRef): ModelDefinition => {
     const key = classOf(ref) ?? this.findNamed(ref);
     const known = this.definitions.get(key);
@@ -152,7 +163,7 @@ function sourceOf(ref: object, { context, meta, columns }: MappedEntity): ModelS
     columns: [...columns.values()].map((column) => definitionOf(column, managed)),
     relations: Object.fromEntries(
       meta.relations
-        .map((property) => [property.name, relationOf(ref, property, context)] as const)
+        .map((property) => [property.name, relationOf(ref, meta, property, context)] as const)
         .filter((entry): entry is readonly [string, SourceRelation] => entry[1] !== null),
     ),
     timestamps,
@@ -173,11 +184,11 @@ function propertyOf(meta: EntityMetadata, name: string): EntityProperty {
 }
 
 /** `null` for relations over several columns, which the contract cannot express. */
-function relationOf(ref: object, property: EntityProperty, context: OrmContext): SourceRelation | null {
+function relationOf(ref: object, meta: EntityMetadata, property: EntityProperty, context: OrmContext): SourceRelation | null {
   const targetMeta = property.targetMeta;
   if (!targetMeta) return null;
   const target = (): ModelRef => targetMeta.class as object;
-  if (property.kind === ReferenceKind.MANY_TO_MANY) return manyToMany(ref, property, targetMeta, target, context);
+  if (property.kind === ReferenceKind.MANY_TO_MANY) return manyToMany(ref, meta, property, targetMeta, target, context);
   if (property.owner || property.kind === ReferenceKind.MANY_TO_ONE) {
     const [localKey, another] = property.joinColumns ?? property.fieldNames;
     const foreignKey = property.referencedColumnNames[0];
@@ -193,6 +204,7 @@ function relationOf(ref: object, property: EntityProperty, context: OrmContext):
 
 function manyToMany(
   ref: object,
+  meta: EntityMetadata,
   property: EntityProperty,
   targetMeta: EntityMetadata,
   target: () => ModelRef,
@@ -204,10 +216,21 @@ function manyToMany(
     : [owner.joinColumns, owner.inverseJoinColumns];
   const pivot = entitiesOf(context).find((meta) => isEntity(meta, owner.pivotEntity) || meta.tableName === owner.pivotTable);
   const [parentKey, relatedKey] = [own[0], related[0]];
-  if (!pivot || parentKey === undefined || relatedKey === undefined || own.length > 1 || related.length > 1) return null;
+  if (own.length > 1 || related.length > 1) return null;
+  // The inverse side may be one MikroORM added: the owner is the one the application wrote.
+  const label = property.mappedBy ? `${targetMeta.className}.${owner.name}` : `${meta.className}.${property.name}`;
+  const fail = (reason: string) => new CoreConfigurationError(`${label}: ${reason}`);
+  if (!pivot || parentKey === undefined || relatedKey === undefined) throw fail('its pivot table is not mapped.');
   const columns = mapColumns(pivot);
-  const [localKey, foreignKey] = [parentKey, relatedKey].map((name) => referencedColumn(columns.get(name)));
-  if (localKey === undefined || foreignKey === undefined) return null;
+  const keyOf = (name: string, side: EntityMetadata): string => {
+    const column = columns.get(name);
+    if (!column) throw fail(`its pivot ${pivot.className} has no column '${name}'.`);
+    // A pivot entity may declare its foreign keys as plain values: they hold the primary key.
+    const [key, another] = [referencedColumn(column) ?? side.primaryKeys.flatMap((id) => propertyOf(side, id).fieldNames)].flat();
+    if (key === undefined || another !== undefined) throw fail(`'${name}' of ${pivot.className} does not say which column it refers to.`);
+    return key;
+  };
+  const [localKey, foreignKey] = [keyOf(parentKey, meta), keyOf(relatedKey, targetMeta)];
   const options = pivotOptionsOf(ref, property.name);
   const managed = new Set(timestampsOf(columns));
   const extra = [...columns.values()]
