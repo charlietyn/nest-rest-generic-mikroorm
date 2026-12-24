@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.0-rc.2 (not published)
+
+### Fixed
+
+- Updates and links answered 500 when the JSON type of a value was not the one the property declares, such as a
+  number for a `decimal` or `bigint`. Values are now converted without losing digits; one that is not of the
+  column's type answers 422. Send a bigint above 2^53 as text: JSON parsing already rounds the number.
+- A many-to-many whose pivot entity declares its foreign keys as plain properties was left out without a message.
+  It now works. One whose pivot table or column is not mapped fails at start and is named.
+- A route that does not exist answers 404, not 405, when a middleware is mounted on every path (`*`) with a method,
+  as the request context of `@mikro-orm/nestjs` is. Paths that exist with other verbs still answer 405.
+
 ## 2.0.0-rc.1 (not published)
 
 The library now serves the REST contract of the Laravel package `rest-generic-class` through a core shared,

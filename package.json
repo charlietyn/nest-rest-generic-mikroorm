@@ -1,6 +1,6 @@
 {
   "name": "@charlietyn/nest-rest-generic-mikroorm",
-  "version": "2.0.0-rc.1",
+  "version": "2.0.0-rc.2",
   "description": "Generic NestJS REST base classes and query tooling for MikroORM, preserving the observable API of rest-generic-class and the sibling TypeORM/Sequelize packages.",
   "author": "Charlietyn",
   "license": "MIT",

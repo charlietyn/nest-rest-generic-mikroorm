@@ -8,8 +8,8 @@ export HOMOLOGATION_DIR=$homologation
 database=${1:-postgres}; port=${2:-18220}; shift $(( $# < 2 ? $# : 2 ))
 results=${CONTRACT_RESULTS:-$homologation/contract/results/mikroorm-$database.json}
 cd "$root"
-[ -n "${CONTRACT_SKIP_BUILD:-}" ] || { npm run -s build; rm -rf .contract; node_modules/.bin/tsc -p tests/contract/tsconfig.json; }
-log=.contract/server-$database.log
+[ -n "${CONTRACT_SKIP_BUILD:-}" ] || { npm run -s build; node_modules/.bin/tsc -p tests/contract/tsconfig.json; }
+mkdir -p .contract; log=.contract/server-$database.log
 node .contract/server.js "$database" "$port" > "$log" 2>&1 & server=$!
 trap 'kill $server 2>/dev/null; wait $server 2>/dev/null || true' EXIT
 for _ in $(seq 150); do

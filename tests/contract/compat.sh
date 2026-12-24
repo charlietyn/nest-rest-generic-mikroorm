@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs the packed library in a clean project for each supported combination, loads it as CommonJS and as an ES
 # module, checks its types and serves the contract with it. Needs .contract (run.sh compiles it) and a tarball.
-# Usage: compat.sh <tarball> <work directory> [port] [combination...]
+# Usage: compat.sh <tarball> <new work directory> [port] [combination...]
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 tarball=$(realpath "$1"); work=$2; port=${3:-18224}; shift $(( $# < 3 ? $# : 3 ))
@@ -10,7 +10,7 @@ declare -A orm=([6-11]=6 [7-11]=7 [7-12]=7) nest=([6-11]=11 [7-11]=11 [7-12]=12)
 failed=0
 for name in ${*:-6-11 7-11 7-12}; do
   dir=$work/$name
-  rm -rf "${dir:?}"; mkdir -p "$dir"; cd "$dir"
+  mkdir -p "$work"; mkdir "$dir"; cd "$dir"
   m=${orm[$name]}; n=${nest[$name]}
   # The overrides of the README. The drivers of MikroORM 7 need none.
   drivers=; [ "$m" != 6 ] || drivers=',"@mikro-orm/mysql":{"mysql2":"3.25.0"},"@mikro-orm/mssql":{"tedious":"20.6.0"}'
