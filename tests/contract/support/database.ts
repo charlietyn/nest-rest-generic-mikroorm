@@ -12,7 +12,8 @@ type Options = NonNullable<Parameters<typeof MikroORM.init>[0]>;
 export type Database = 'postgres' | 'mysql' | 'mssql';
 export type Connection = 'main' | 'aux';
 
-/** Folder with `schema.sql` and `seed.json`, and the file with the password of the disposable databases. */
+const FIXTURES = join(process.cwd(), 'tests/contract/fixtures');
+/** Where the password of the disposable databases is read from when HOMOL_DB_PASSWORD is not set. */
 const HOMOLOGATION = process.env['HOMOLOGATION_DIR'] ?? join(process.cwd(), '../../.argens-homologation');
 const PREFIX = process.env['CONTRACT_DB_PREFIX'] ?? 'agent_mikroorm';
 
@@ -69,7 +70,7 @@ async function session(orm: OrmInstance, work: (execute: Execute) => Promise<voi
 }
 
 const sectionOf = (connection: Connection): string => {
-  const sections = readFileSync(join(HOMOLOGATION, 'contract/schema.sql'), 'utf8').split(/^-- @connection /m);
+  const sections = readFileSync(join(FIXTURES, 'schema.sql'), 'utf8').replace(/\r\n/g, '\n').split(/^-- @connection /m);
   const section = sections.find((text) => text.startsWith(connection)) ?? '';
   return section.slice(section.indexOf('\n')).replace(/--.*$/gm, '');
 };
@@ -123,7 +124,7 @@ interface SeedTable {
 }
 
 function seedTables(connection: Connection): SeedTable[] {
-  const { tables } = JSON.parse(readFileSync(join(HOMOLOGATION, 'contract/seed.json'), 'utf8')) as { tables: SeedTable[] };
+  const { tables } = JSON.parse(readFileSync(join(FIXTURES, 'seed.json'), 'utf8')) as { tables: SeedTable[] };
   return tables.filter((table) => table.connection === connection);
 }
 

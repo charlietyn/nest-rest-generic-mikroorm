@@ -16,13 +16,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
         node: ['24', '26']
         nest: ['11', '12']
-        include:
-          - { os: windows-latest, node: '24', nest: '12' }
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: disposable
+        ports: ['16432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 12
+    env:
+      # The integration tests create their own databases on 127.0.0.1:16432.
+      HOMOL_DB_PASSWORD: disposable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -39,3 +46,17 @@ jobs:
         if: matrix.nest == '12'
       - run: npm run typecheck
       - run: npm test
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm run test:unit
