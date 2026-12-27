@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.0
+
+First stable version of the 2.x contract. Against 1.x, it has the changes of the two candidates below, which
+were never on npm.
+
 ## 2.0.0-rc.2 (not published)
 
 ### Fixed
