@@ -4,6 +4,7 @@ import type { Database } from './database.js';
 type Send = (this: unknown, ...args: unknown[]) => unknown;
 
 const DRIVERS: Readonly<Record<Database, { orm: string; module: string; method: string }>> = {
+  sqlite: { orm: '@mikro-orm/sqlite', module: 'better-sqlite3', method: 'prepare' },
   postgres: { orm: '@mikro-orm/postgresql', module: 'pg', method: 'query' },
   mysql: { orm: '@mikro-orm/mysql', module: 'mysql2', method: 'query' },
   mssql: { orm: '@mikro-orm/mssql', module: 'tedious', method: 'makeRequest' },
@@ -16,8 +17,9 @@ export class QueryCounter {
   constructor(database: Database) {
     const { orm, module, method } = DRIVERS[database];
     const require = createRequire(createRequire(import.meta.url).resolve(orm));
-    const driver = require(module) as { Client?: { prototype: object }; Connection?: { prototype: object } };
-    const prototype = (driver.Client ?? driver.Connection)?.prototype as Record<string, Send> | undefined;
+    // better-sqlite3 exports its Database class itself.
+    const driver = require(module) as { prototype?: object; Client?: { prototype: object }; Connection?: { prototype: object } };
+    const prototype = (driver.Client ?? driver.Connection ?? driver).prototype as Record<string, Send> | undefined;
     const original = prototype?.[method];
     if (!prototype || !original) throw new Error(`Cannot observe ${module}.`);
     const record = (statement: unknown): void => void this.sent.push(textOf(statement));

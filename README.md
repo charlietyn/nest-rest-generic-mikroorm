@@ -173,7 +173,16 @@ bash tests/contract/compat.sh <tarball> <directory>   # the combinations above
 npm run core:check                          # src/core is a copy: never edit it here
 ```
 
-Tests need the disposable databases described in `tests/contract/support/database.ts`.
+`npm test` needs no database: it runs on SQLite files in the temporary folder. To run it on a server engine, as CI
+does with PostgreSQL, name it and give the password of the disposable databases described in
+`tests/contract/support/database.ts`:
+
+```bash
+CONTRACT_DATABASE=postgres HOMOL_DB_PASSWORD=disposable npm test   # also mysql or mssql
+```
+
+On SQLite a few cases are skipped: decimals and bigints beyond a double, and integers out of a column's range,
+which SQLite stores without an error.
 
 More: [differences](docs/INTENTIONAL_DIFFERENCES.md) · [parity](docs/PARITY_MATRIX.md) ·
 [architecture](docs/ARCHITECTURE.md) · [first steps](docs/GUIDE_FOR_JUNIORS.md)

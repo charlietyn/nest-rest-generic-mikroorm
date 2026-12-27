@@ -89,6 +89,13 @@ function statusOf(error: unknown): number {
   return status;
 }
 
+/**
+ * The cases a server engine answers and SQLite cannot: it keeps decimals as floating point, has no 32-bit integer,
+ * accepts an integer beyond 64 bits as a float, and its driver reads integers as JavaScript numbers.
+ * They run with CONTRACT_DATABASE=postgres, mysql or mssql, as CI does.
+ */
+const EXACT = DATABASE !== 'sqlite';
+
 const WRITES = {
   create: async (values: Row) => {
     await payables.create(values);
@@ -101,12 +108,15 @@ const WRITES = {
 describe.each(Object.keys(WRITES) as (keyof typeof WRITES)[])('%s', (name) => {
   const write = WRITES[name];
 
+  const stores = async (column: string, value: unknown, stored: string | null) => {
+    await write({ [column]: value });
+    const found = (await show())[column] as string | number | null;
+    expect(found === null ? null : String(found)).toBe(stored);
+  };
   it.each([
     ['total', 7, '7.00'],
     ['total', -0.5, '-0.50'],
     ['total', '7.25', '7.25'],
-    ['total', '9007199254740993000.25', '9007199254740993000.25'],
-    ['total', 1e21, '1000000000000000000000.00'],
     ['total', 1.5e-7, '0.00'],
     ['total', null, null],
     ['rate', 7, '7.0000'],
@@ -115,18 +125,25 @@ describe.each(Object.keys(WRITES) as (keyof typeof WRITES)[])('%s', (name) => {
     ['size', 7, '7'],
     ['size', -7, '-7'],
     ['size', '7', '7'],
-    ['size', '9007199254740993', '9007199254740993'],
-    ['size', '-9223372036854775808', '-9223372036854775808'],
     ['size', null, null],
     ['code', 7, '7'],
     ['units', '7', '7'],
     ['rate', '0.1', '0.1000'],
-  ])('stores %s = %s exactly', async (column, value, stored) => {
-    await write({ [column]: value });
-    const found = (await show())[column] as string | number | null;
-    expect(found === null ? null : String(found)).toBe(stored);
-  });
+  ])('stores %s = %s exactly', stores);
+  it.runIf(EXACT).each([
+    ['total', '9007199254740993000.25', '9007199254740993000.25'],
+    ['total', 1e21, '1000000000000000000000.00'],
+    ['size', '9007199254740993', '9007199254740993'],
+    ['size', '-9223372036854775808', '-9223372036854775808'],
+  ])('stores %s = %s exactly, beyond a double', stores);
 
+  const refuses = async (column: string, value: unknown) => {
+    const before = rows(await payables.list());
+    const error: unknown = await write({ [column]: value }).then(() => null, (cause: unknown) => cause);
+    expect(error).not.toBeNull();
+    expect(statusOf(error)).toBe(422);
+    expect(rows(await payables.list())).toEqual(before);
+  };
   it.each([
     ['total', 'abc'],
     ['total', ''],
@@ -137,19 +154,15 @@ describe.each(Object.keys(WRITES) as (keyof typeof WRITES)[])('%s', (name) => {
     ['size', 'abc'],
     ['size', '1.5'],
     ['size', 1.5],
-    ['size', '9223372036854775808'],
     ['size', 1e30],
     ['size', [7]],
     ['units', 'abc'],
     ['units', '1.5'],
+  ])('answers 422 to %s = %j and writes nothing', refuses);
+  it.runIf(EXACT).each([
+    ['size', '9223372036854775808'],
     ['units', 1e12],
-  ])('answers 422 to %s = %j and writes nothing', async (column, value) => {
-    const before = rows(await payables.list());
-    const error: unknown = await write({ [column]: value }).then(() => null, (cause: unknown) => cause);
-    expect(error).not.toBeNull();
-    expect(statusOf(error)).toBe(422);
-    expect(rows(await payables.list())).toEqual(before);
-  });
+  ])('answers 422 to %s = %j, out of the column\'s range, and writes nothing', refuses);
 });
 
 describe('a pivot entity with plain foreign keys', () => {
@@ -177,13 +190,15 @@ describe('a pivot entity with plain foreign keys', () => {
   });
 
   it('converts the values of the link and refuses the wrong ones', async () => {
-    await attach({ share: 7, weight: '9007199254740993', position: '3' });
+    // Beyond 2^53 only where the driver reads a bigint exactly: see EXACT.
+    const weight = EXACT ? '9007199254740993' : '9007199254740991';
+    await attach({ share: 7, weight, position: '3' });
     // MySQL's driver gives a small bigint as a number.
     const pivot = async () => {
       const values = (await linked())[0]?.['pivot'] as Row;
       return { ...values, weight: String(values['weight']) };
     };
-    expect(await pivot()).toMatchObject({ share: '7.00', weight: '9007199254740993', position: 3 });
+    expect(await pivot()).toMatchObject({ share: '7.00', weight, position: 3 });
     await labels.updatePivot('labels', id as number, label, { share: 2.5, weight: 8 }, SYSTEM_CONTEXT);
     expect(await pivot()).toMatchObject({ share: '2.50', weight: '8', position: 3 });
     for (const wrong of [{ share: 'abc' }, { weight: 'abc' }, { weight: 1.5 }, { position: 'abc' }]) {

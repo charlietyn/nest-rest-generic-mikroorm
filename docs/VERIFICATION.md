@@ -1,43 +1,26 @@
-# Verification status
+# Verification
 
-Last run: 2026-08-26, on Windows 11, Node.js v24.14.0 / npm 11.17.0, against the
-dependency tree resolved by `npm install` (MikroORM 7.1.13, NestJS 11, Vitest 3.2.7).
+CI (`.github/workflows/ci.yml`) is the record: every push builds, lints, typechecks and tests the package.
 
-## Executed and passing
-
-| Step | Command | Result |
+| Job | Engine of the tests | What runs |
 |---|---|---|
-| Dependency install | `npm install` | PASS — 353 packages |
-| Lint | `npm run lint` | PASS — 0 problems |
-| Typecheck | `npm run typecheck` | PASS — 0 errors |
-| Build | `npm run build` | PASS — emits `dist/` |
-| Unit tests | `vitest run tests/unit` | PASS — 19 tests |
-| Integration tests (SQLite in memory) | `vitest run tests/integration` | PASS — 7 tests |
-| Full suite | `npm test` | PASS — 26 tests / 6 files |
+| Linux, Node.js 24 and 26 × NestJS 11 and 12 | PostgreSQL 16 | build, lint (NestJS 12), typecheck, `npm test` |
+| Windows, Node.js 24 | SQLite | build, typecheck, `npm test` |
 
-## What the previous status said, and what actually happened
+## The suites
 
-The earlier revision of this file honestly recorded that nothing could be
-verified: the environment had no network, so `npm install` never completed and
-the typecheck stopped at the unresolved-module boundary.
+| Folder | What it checks | Database |
+|---|---|---|
+| `tests/unit` | Parsing of the request | none |
+| `tests/package` | Both builds load through `exports`, work and export the same | SQLite in memory |
+| `tests/integration` | Reads, writes, relations, transactions, errors and column types, through the services and over HTTP | SQLite, or the server that `CONTRACT_DATABASE` names |
+| `tests/contract` | The recorded Laravel contract, response by response (`npm run contract`) | PostgreSQL, MySQL or SQL Server |
 
-Running it for real surfaced a defect that a parse-only pass could not see: **the
-package did not compile at all.** `npm run build` failed with 39 TypeScript
-errors. The root cause was that MikroORM 7 removed the entity decorators
-(`@Entity`, `@Property`, `@PrimaryKey`, `@ManyToOne`) from `@mikro-orm/core`,
-while `examples/` and the integration test were written against the MikroORM 6
-decorator API that `package.json` did not declare.
+`npm test` builds first: the package tests and the contract import the built package.
 
-That is the value of this file: a status of "unverified" is not a formality.
+## What SQLite does not check
 
-## Coverage notes
-
-The integration suite exercises the CRUD lifecycle, soft delete and restore,
-offset pagination, keyset pagination ordering, `hiddenFields` stripping, field
-whitelist rejection, hierarchy nesting through a to-one relation, and the
-`maxConditions` budget. The unit suite covers condition parsing, relation
-parsing, config merging, field-access policy, and query-string coercion.
-
-Not yet covered by executable tests: Excel/PDF export (needs the optional peers
-exercised end to end), `forRootAsync` wiring, and the cache `varyHeaders` key
-derivation.
+The integration cases that depend on exact numeric types run only on a server engine. SQLite keeps decimals as
+floating point, has no 32-bit integer, stores an integer beyond 64 bits as a float without an error, and its
+driver reads integers as JavaScript numbers. These cases are marked in `tests/integration/column-types.spec.ts`
+(`EXACT`), and CI runs them on PostgreSQL. MySQL and SQL Server are checked by the contract and by `compat.sh`.

@@ -28,7 +28,8 @@ jobs:
         ports: ['16432:5432']
         options: --health-cmd pg_isready --health-interval 5s --health-retries 12
     env:
-      # The integration tests create their own databases on 127.0.0.1:16432.
+      # The integration tests run on SQLite unless named, and create their own databases on 127.0.0.1:16432.
+      CONTRACT_DATABASE: postgres
       HOMOL_DB_PASSWORD: disposable
     steps:
       - uses: actions/checkout@v4
@@ -59,4 +60,5 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run typecheck
-      - run: npm run test:unit
+      # On SQLite: the whole suite, with no database server.
+      - run: npm test

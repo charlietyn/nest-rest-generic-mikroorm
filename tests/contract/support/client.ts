@@ -23,7 +23,8 @@ export interface Client extends CatalogApp {
   close(): Promise<void>;
 }
 
-export const DATABASE = (process.env['CONTRACT_DATABASE'] ?? 'postgres') as Database;
+/** SQLite unless CONTRACT_DATABASE names a server: postgres, mysql or mssql. */
+export const DATABASE = (process.env['CONTRACT_DATABASE'] ?? 'sqlite') as Database;
 
 export async function startClient(options: GenericRestModuleOptions = {}): Promise<Client> {
   await createDatabases(DATABASE);
