@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Logger } from '@nestjs/common';
 import { EntitySchema, MikroORM } from '@mikro-orm/core';
 import {
   BaseService,
@@ -78,14 +79,19 @@ beforeEach(async () => {
   id = Math.max(...rows(await payables.list()).map((row) => Number(row['id'])));
 });
 
-/** What the HTTP layer answers to an error. */
+/** What the HTTP layer answers to an error. The filter logs every database error, as Laravel does: not here. */
 function statusOf(error: unknown): number {
   let status = 0;
   const response = { status: (code: number) => ((status = code), response), json: () => undefined, send: () => undefined };
   const http = { getResponse: () => response, getRequest: () => ({ method: 'PUT', url: '/' }) };
-  new RestExceptionFilter({ driverError: (cause) => runtime.adapter.driverError?.(cause) ?? null }).catch(error, {
-    switchToHttp: () => http,
-  } as never);
+  const quiet = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+  try {
+    new RestExceptionFilter({ driverError: (cause) => runtime.adapter.driverError?.(cause) ?? null }).catch(error, {
+      switchToHttp: () => http,
+    } as never);
+  } finally {
+    quiet.mockRestore();
+  }
   return status;
 }
 
