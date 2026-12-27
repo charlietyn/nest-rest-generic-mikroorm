@@ -30,7 +30,7 @@ describe('the two builds', () => {
       `import * as lib from '${NAME}'; const path = import.meta.resolve('${NAME}');
        import { MikroORM, EntitySchema } from '@mikro-orm/core'; import { SqliteDriver } from '@mikro-orm/sqlite'; ${USE}`,
     ) as typeof required;
-    expect(required.path).toContain('/dist/cjs/');
+    expect(required.path.replaceAll('\\', '/')).toContain('/dist/cjs/');
     expect(imported.path).toContain('/dist/esm/');
     expect(required.names).toEqual(imported.names);
     expect(required.names).toEqual(expect.arrayContaining(['BaseService', 'RestController', 'GenericRestModule', 'RestExceptionFilter']));

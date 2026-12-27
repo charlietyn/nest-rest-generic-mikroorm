@@ -123,8 +123,8 @@ describe.each(Object.keys(WRITES) as (keyof typeof WRITES)[])('%s', (name) => {
     ['rate', '0.1', '0.1000'],
   ])('stores %s = %s exactly', async (column, value, stored) => {
     await write({ [column]: value });
-    const found = (await show())[column];
-    expect(found === null ? null : String(found as string | number)).toBe(stored);
+    const found = (await show())[column] as string | number | null;
+    expect(found === null ? null : String(found)).toBe(stored);
   });
 
   it.each([
