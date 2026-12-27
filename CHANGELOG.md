@@ -1,17 +1,15 @@
 # Changelog
 
-## Unreleased
-
-### Changed
-
-- Development tooling only; the published API and the peer ranges are unchanged. TypeScript 6.0, ESLint 10,
-  Vitest 5, pdfkit 0.21 and NestJS 12.7 in development. The CommonJS build resolves modules as `Bundler`, since
-  TypeScript 6 deprecates `Node10`. TypeScript 7 waits for `typescript-eslint` to support it.
-
 ## 2.0.0
 
 First stable version of the 2.x contract. Against 1.x, it has the changes of the two candidates below, which
 were never on npm.
+
+### Changed
+
+- Built and tested with TypeScript 6.0, ESLint 10, Vitest 5, pdfkit 0.21 and NestJS 12.7. The API and the peer
+  ranges are those of rc.2. The CommonJS build resolves modules as `Bundler`, since TypeScript 6 deprecates
+  `Node10`.
 
 ## 2.0.0-rc.2 (not published)
 
