@@ -7,6 +7,51 @@ relations and pivots.
 The contract lives in a core (`src/core`) shared with the TypeORM and Sequelize libraries. This package adds the
 MikroORM adapter. Coming from version 1? Read [CHANGELOG.md](CHANGELOG.md) first: the API changed.
 
+## How it works
+
+The core decides what to read or write; the adapter turns each plan into statements with MikroORM. Relations are
+loaded in batches, never one query per row.
+
+```mermaid
+flowchart LR
+    C["HTTP client"] --> RC["Your controller<br/>extends RestController"]
+    RC --> CORE
+    subgraph CORE["src/core · the contract"]
+        RS["ResourceService<br/>RelationService"]
+    end
+    CORE -- "plans" --> AD["MikroOrmAdapter<br/>src/adapter"]
+    AD --> ORM["MikroORM"] --> DB[("PostgreSQL<br/>MySQL<br/>SQL Server")]
+    DB -. "rows" .-> CORE
+
+    classDef own fill:#d1fae5,stroke:#059669,color:#064e3b
+    classDef lib fill:#e0e7ff,stroke:#4f46e5,color:#1e1b4b
+    class RC own
+    class RS,AD lib
+```
+
+A write and its relations share one transaction, and the cache is invalidated after the commit:
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant K as Core
+    participant A as Adapter
+    participant D as Database
+    C->>K: POST /products
+    K->>K: validates, drops columns not allowed
+    K->>A: plan of the write
+    A->>D: BEGIN
+    A->>D: INSERT
+    A->>D: links of the relations
+    A->>D: COMMIT
+    A-->>K: stored row
+    K->>K: invalidates the cache
+    K-->>C: 200 · JSON
+```
+
+`src/core` is authored in [nest-rest-generic-typeorm](https://github.com/charlietyn/nest-rest-generic-typeorm) and
+copied here unchanged. More: [architecture](docs/ARCHITECTURE.md).
+
 ## Requirements
 
 Node.js 22 or newer, an Express application, and one of these tested combinations:
